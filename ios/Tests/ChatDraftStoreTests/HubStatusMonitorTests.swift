@@ -3,7 +3,7 @@ import Testing
 @testable import HiveMobileStoresCore
 
 @MainActor
-private final class FakeHubConnection: HubConnectionClient {
+final class FakeHubConnection: HubConnectionClient {
     private(set) var connectCount = 0
     private(set) var cancelCount = 0
     private(set) var forceReconnectCount = 0

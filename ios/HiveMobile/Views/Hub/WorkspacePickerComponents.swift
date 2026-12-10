@@ -123,25 +123,6 @@ struct WorkspacePickerRow: View {
     }
 }
 
-/// Two-line sheet title: the action, then the project it targets.
-struct PickerSheetTitle: View {
-    let title: String
-    let project: Project
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(WhisperColor.text)
-            Text(HubProjectDisplay.name(for: project).plain)
-                .font(.caption)
-                .foregroundStyle(WhisperColor.textSecondary)
-        }
-        .lineLimit(1)
-        .accessibilityElement(children: .combine)
-    }
-}
-
 /// Inline error of a picker sheet, pinned above the bottom edge so it stays
 /// visible while the list scrolls or the keyboard is up.
 struct PickerErrorFooter: View {

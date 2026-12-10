@@ -50,6 +50,7 @@ final class ProjectStore {
     /// shows up on the next refresh.
     private var archivedIds: [String: Int] = [:]
     private var refreshGeneration = 0
+    private var insertedDuringRefresh: Set<String> = []
 
     init(
         storeCache: ConversationStoreCache,
@@ -105,14 +106,28 @@ final class ProjectStore {
         }
     }
 
+    func openWorkspace(id: String) async -> String? {
+        func lookup() -> Workspace? {
+            projects.lazy.flatMap(\.workspaces).first { $0.id == id }
+        }
+        var workspace = lookup()
+        if workspace == nil {
+            await refresh(force: true)
+            workspace = lookup()
+        }
+        guard let workspace else {
+            return "Couldn't find this workspace in the Hub."
+        }
+        pendingNavigation = workspace
+        return nil
+    }
+
     /// Creates a workspace from a branch, PR, or issue for the "New workspace
     /// from…" sheet. Returns the error to show inline, or nil on success.
     func createWorkspace(in projectId: String, from source: CreateWorkspaceSource) async -> String? {
         do {
             let created = try await createWorkspaceClosure(projectId, source)
             insertAndOpen(created, inProject: projectId)
-            return nil
-        } catch is CancellationError {
             return nil
         } catch {
             return error.localizedDescription
@@ -129,8 +144,6 @@ final class ProjectStore {
             archivedIds[restored.id] = nil
             insertAndOpen(restored, inProject: projectId)
             return nil
-        } catch is CancellationError {
-            return nil
         } catch {
             return error.localizedDescription
         }
@@ -139,7 +152,11 @@ final class ProjectStore {
     /// Adds a workspace the server just created or restored to its project,
     /// then navigates to it.
     private func insertAndOpen(_ created: Workspace, inProject projectId: String) {
-        guard let projectIndex = projects.firstIndex(where: { $0.id == projectId }) else { return }
+        guard let projectIndex = projects.firstIndex(where: { $0.id == projectId }) else {
+            pendingNavigation = created
+            return
+        }
+        if isLoading { insertedDuringRefresh.insert(created.id) }
 
         let workspace = Self.hubWorkspace(created, in: projects[projectIndex])
         if !projects[projectIndex].workspaces.contains(where: { $0.id == workspace.id }) {
@@ -297,6 +314,7 @@ final class ProjectStore {
         isLoading = true
         errorMessage = nil
         refreshFailedWithCachedData = false
+        insertedDuringRefresh.removeAll()
         refreshGeneration += 1
         let generation = refreshGeneration
         defer {
@@ -328,6 +346,14 @@ final class ProjectStore {
             if !hiddenIds.isEmpty {
                 for i in fresh.indices {
                     fresh[i].workspaces.removeAll { hiddenIds.contains($0.id) }
+                }
+            }
+            // The snapshot may have been taken before a create or restore completed.
+            if !insertedDuringRefresh.isEmpty {
+                for i in fresh.indices {
+                    guard let current = projects.first(where: { $0.id == fresh[i].id }) else { continue }
+                    let missing = insertedDuringRefresh.subtracting(fresh[i].workspaces.map(\.id))
+                    fresh[i].workspaces += current.workspaces.filter { missing.contains($0.id) }
                 }
             }
             statusMonitor.seedLastActivityDates(from: fresh.flatMap(\.workspaces))

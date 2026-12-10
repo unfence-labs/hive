@@ -180,7 +180,7 @@ enum CreateWorkspaceSource: Encodable, Hashable {
 }
 
 /// Item of `GET /api/projects/:id/branches`.
-struct ProjectBranchItem: Decodable, Hashable {
+struct ProjectBranchItem: Decodable {
     let name: String
     /// True when the branch only exists in the local bare repo. Omitted when
     /// the remote is unreachable.
@@ -191,26 +191,22 @@ struct ProjectBranchItem: Decodable, Hashable {
 }
 
 /// Item of `GET /api/projects/:id/pulls`.
-struct ProjectPullItem: Decodable, Hashable {
+struct ProjectPullItem: Decodable {
     let number: Int
     let title: String
     let branch: String
-    let url: String
     let isDraft: Bool
     let author: String?
-    let updatedAt: String?
     /// Set when the PR head branch is already checked out in a workspace.
     let workspaceId: String?
     let workspaceName: String?
 }
 
 /// Item of `GET /api/projects/:id/issues`.
-struct ProjectIssueItem: Decodable, Hashable {
+struct ProjectIssueItem: Decodable {
     let number: Int
     let title: String
-    let url: String
     let author: String?
-    let updatedAt: String?
 }
 
 struct ProjectBranchesResponse: Decodable {
@@ -230,7 +226,7 @@ struct ProjectIssuesResponse: Decodable {
 }
 
 /// Item of `GET /api/projects/:id/archives`.
-struct ArchivedWorkspaceItem: Decodable, Identifiable, Hashable {
+struct ArchivedWorkspaceItem: Decodable, Identifiable {
     let id: String
     let name: String
     let branch: String

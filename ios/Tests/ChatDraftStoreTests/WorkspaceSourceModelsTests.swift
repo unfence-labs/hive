@@ -24,7 +24,6 @@ struct WorkspaceSourceModelsTests {
         #expect(pulls.error == nil)
         #expect(pulls.pulls.first?.isDraft == true)
         #expect(pulls.pulls.first?.workspaceName == "lecce")
-        #expect(pulls.pulls.first?.updatedAt == nil)
 
         let issues = try JSONDecoder().decode(ProjectIssuesResponse.self, from: Data("""
         {"issues":[],"error":"No GitHub remote"}

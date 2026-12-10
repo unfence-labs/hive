@@ -8,49 +8,10 @@ enum WorkspaceSourceTab: String, CaseIterable, Identifiable {
     case issues
 
     var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .pulls: "Pull requests"
-        case .branches: "Branches"
-        case .issues: "Issues"
-        }
-    }
-
-    var searchPrompt: String {
-        switch self {
-        case .pulls, .issues: "Search by title, number, or author"
-        case .branches: "Search branches"
-        }
-    }
-
-    var glyph: WorkspaceSourceGlyph {
-        switch self {
-        case .pulls: .pr
-        case .branches: .branch
-        case .issues: .issue
-        }
-    }
-
-    var loadErrorTitle: String {
-        switch self {
-        case .pulls: "Couldn't load pull requests"
-        case .branches: "Couldn't load branches"
-        case .issues: "Couldn't load issues"
-        }
-    }
-
-    var emptyTitle: String {
-        switch self {
-        case .pulls: "No open pull requests"
-        case .branches: "No branches"
-        case .issues: "No open issues"
-        }
-    }
 }
 
 /// Leading glyph of a source or archived-workspace row.
-enum WorkspaceSourceGlyph: Hashable {
+enum WorkspaceSourceGlyph {
     case pr
     case prDraft
     case branch
@@ -66,7 +27,7 @@ enum WorkspaceSourceGlyph: Hashable {
     }
 }
 
-struct WorkspaceSourceRow: Identifiable, Hashable {
+struct WorkspaceSourceRow: Identifiable {
     let id: String
     let glyph: WorkspaceSourceGlyph
     var prefix: String? = nil
@@ -79,7 +40,7 @@ struct WorkspaceSourceRow: Identifiable, Hashable {
 }
 
 /// Rows of the active tab; only the branches tab groups them under titles.
-struct WorkspaceSourceSection: Identifiable, Hashable {
+struct WorkspaceSourceSection: Identifiable {
     let title: String?
     let rows: [WorkspaceSourceRow]
 
@@ -90,7 +51,7 @@ struct WorkspaceSourceSection: Identifiable, Hashable {
 /// workspace…" sheets, ported from the desktop dialogs.
 enum WorkspaceSourcePicker {
     /// Trimmed, lowercased query without its leading "#".
-    static func normalizedQuery(_ query: String) -> String {
+    private static func normalizedQuery(_ query: String) -> String {
         var normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if normalized.hasPrefix("#") { normalized.removeFirst() }
         return normalized.lowercased()
@@ -122,7 +83,7 @@ enum WorkspaceSourcePicker {
                         source: .pr(pull.number)
                     )
                 }
-            if let number, !pulls.contains(where: { $0.number == number }) {
+            if let number, number > 0, !pulls.contains(where: { $0.number == number }) {
                 rows.append(manualRow(number: number, isPull: true))
             }
             return rows.isEmpty ? [] : [WorkspaceSourceSection(title: nil, rows: rows)]
@@ -164,7 +125,7 @@ enum WorkspaceSourcePicker {
                         source: .issue(issue.number)
                     )
                 }
-            if let number, !issues.contains(where: { $0.number == number }) {
+            if let number, number > 0, !issues.contains(where: { $0.number == number }) {
                 rows.append(manualRow(number: number, isPull: false))
             }
             return rows.isEmpty ? [] : [WorkspaceSourceSection(title: nil, rows: rows)]

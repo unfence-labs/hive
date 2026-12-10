@@ -10,18 +10,17 @@ struct NewWorkspaceFromSheet: View {
     /// Creates the workspace and navigates to it; returns the error to show inline.
     let onCreate: (CreateWorkspaceSource) async -> String?
     /// Opens the workspace that already has the picked branch or PR checked out.
-    let onOpenWorkspace: (String) -> Void
+    let onOpenWorkspace: (String) async -> String?
 
     @State private var tab: WorkspaceSourceTab = .pulls
     @State private var query = ""
     @State private var pulls: PickerLoadState<[ProjectPullItem]> = .loading
     @State private var branches: PickerLoadState<[ProjectBranchItem]> = .loading
     @State private var issues: PickerLoadState<[ProjectIssueItem]> = .loading
-    /// Row being created; the whole sheet is inert while set.
-    @State private var creatingRowId: String?
+    @State private var pendingRowId: String?
     @State private var errorMessage: String?
 
-    private var isCreating: Bool { creatingRowId != nil }
+    private var isBusy: Bool { pendingRowId != nil }
 
     private var activeError: String? {
         switch tab {
@@ -80,7 +79,6 @@ struct NewWorkspaceFromSheet: View {
 
                 sourceList
             }
-            .disabled(isCreating)
             .searchable(
                 text: queryBinding,
                 placement: .navigationBarDrawer(displayMode: .always),
@@ -88,26 +86,27 @@ struct NewWorkspaceFromSheet: View {
             )
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
+            .disabled(isBusy)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 PickerErrorFooter(message: errorMessage)
             }
             .hiveScreenBackground()
             .navigationTitle("New workspace from…")
+            .navigationSubtitle(Text(HubProjectDisplay.name(for: project).plain))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    PickerSheetTitle(title: "New workspace from…", project: project)
-                }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
-                        .disabled(isCreating)
+                        .disabled(isBusy)
                 }
             }
         }
         .presentationDragIndicator(.visible)
-        .interactiveDismissDisabled(isCreating)
+        .interactiveDismissDisabled(isBusy)
         .animation(.default, value: errorMessage)
-        .task { await load() }
+        .task { await load(.pulls) }
+        .task { await load(.branches) }
+        .task { await load(.issues) }
     }
 
     private var sourceList: some View {
@@ -122,7 +121,6 @@ struct NewWorkspaceFromSheet: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable { await load() }
         .overlay { stateOverlay }
     }
 
@@ -136,12 +134,12 @@ struct NewWorkspaceFromSheet: View {
                     prefix: row.prefix,
                     title: row.label,
                     detail: row.detail,
-                    trailing: row.id == creatingRowId ? "Creating…" : nil,
-                    isPending: row.id == creatingRowId
+                    trailing: row.id == pendingRowId ? (row.workspaceId == nil ? "Creating…" : "Opening…") : nil,
+                    isPending: row.id == pendingRowId
                 )
             }
             .buttonStyle(.plain)
-            .opacity(isCreating && row.id != creatingRowId ? 0.5 : 1)
+            .opacity(isBusy && row.id != pendingRowId ? 0.5 : 1)
             .listRowBackground(WhisperColor.appBackground)
         }
     }
@@ -154,7 +152,7 @@ struct NewWorkspaceFromSheet: View {
             } description: {
                 Text(activeError)
             } actions: {
-                Button("Retry") { Task { await retry() } }
+                Button("Retry") { Task { await load(tab) } }
                     .buttonStyle(.borderedProminent)
             }
         } else if activeIsLoading {
@@ -162,7 +160,7 @@ struct NewWorkspaceFromSheet: View {
                 .frame(maxHeight: .infinity, alignment: .top)
         } else if sections.isEmpty {
             if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                ContentUnavailableView(tab.emptyTitle, systemImage: tab.glyph.systemImage)
+                ContentUnavailableView("No results found", systemImage: "magnifyingglass")
             } else {
                 ContentUnavailableView.search(text: query)
             }
@@ -172,17 +170,18 @@ struct NewWorkspaceFromSheet: View {
     // MARK: - Actions
 
     private func activate(_ row: WorkspaceSourceRow) {
-        guard !isCreating else { return }
-        if let workspaceId = row.workspaceId {
-            onOpenWorkspace(workspaceId)
-            dismiss()
-            return
-        }
-        creatingRowId = row.id
+        guard !isBusy else { return }
+        pendingRowId = row.id
         errorMessage = nil
         Task {
-            if let error = await onCreate(row.source) {
-                creatingRowId = nil
+            let error: String?
+            if let workspaceId = row.workspaceId {
+                error = await onOpenWorkspace(workspaceId)
+            } else {
+                error = await onCreate(row.source)
+            }
+            if let error {
+                pendingRowId = nil
                 errorMessage = error
                 announcePickerError(error)
             } else {
@@ -193,53 +192,55 @@ struct NewWorkspaceFromSheet: View {
 
     // MARK: - Loading
 
-    /// Fetches the three lists concurrently; each lands as soon as it returns.
-    private func load() async {
-        async let pullsLoad: Void = loadPulls()
-        async let branchesLoad: Void = loadBranches()
-        async let issuesLoad: Void = loadIssues()
-        _ = await (pullsLoad, branchesLoad, issuesLoad)
-    }
-
-    private func retry() async {
-        switch tab {
-        case .pulls: pulls = .loading
-        case .branches: branches = .loading
-        case .issues: issues = .loading
-        }
-        await load()
-    }
-
-    private func loadPulls() async {
+    private func load(_ tab: WorkspaceSourceTab) async {
         do {
-            let response = try await api.fetchProjectPulls(projectId: project.id)
-            pulls = PickerLoadState(items: response.pulls, error: response.error)
+            switch tab {
+            case .pulls:
+                pulls = .loading
+                let response = try await api.fetchProjectPulls(projectId: project.id)
+                pulls = PickerLoadState(items: response.pulls, error: response.error)
+            case .branches:
+                branches = .loading
+                let response = try await api.fetchProjectBranches(projectId: project.id)
+                branches = .loaded(response.branches)
+            case .issues:
+                issues = .loading
+                let response = try await api.fetchProjectIssues(projectId: project.id)
+                issues = PickerLoadState(items: response.issues, error: response.error)
+            }
         } catch is CancellationError {
-            // Keep the current state.
+            return
         } catch {
-            pulls = .failed(error.localizedDescription)
+            switch tab {
+            case .pulls: pulls = .failed(error.localizedDescription)
+            case .branches: branches = .failed(error.localizedDescription)
+            case .issues: issues = .failed(error.localizedDescription)
+            }
         }
     }
+}
 
-    private func loadBranches() async {
-        do {
-            let response = try await api.fetchProjectBranches(projectId: project.id)
-            branches = .loaded(response.branches)
-        } catch is CancellationError {
-            // Keep the current state.
-        } catch {
-            branches = .failed(error.localizedDescription)
+private extension WorkspaceSourceTab {
+    var label: String {
+        switch self {
+        case .pulls: "Pull requests"
+        case .branches: "Branches"
+        case .issues: "Issues"
         }
     }
 
-    private func loadIssues() async {
-        do {
-            let response = try await api.fetchProjectIssues(projectId: project.id)
-            issues = PickerLoadState(items: response.issues, error: response.error)
-        } catch is CancellationError {
-            // Keep the current state.
-        } catch {
-            issues = .failed(error.localizedDescription)
+    var searchPrompt: String {
+        switch self {
+        case .pulls, .issues: "Search by title, number, or author"
+        case .branches: "Search branches"
+        }
+    }
+
+    var loadErrorTitle: String {
+        switch self {
+        case .pulls: "Couldn't load pull requests"
+        case .branches: "Couldn't load branches"
+        case .issues: "Couldn't load issues"
         }
     }
 }

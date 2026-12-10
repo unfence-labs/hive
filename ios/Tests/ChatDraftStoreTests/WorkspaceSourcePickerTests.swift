@@ -5,12 +5,12 @@ import Testing
 struct WorkspaceSourcePickerTests {
     private let pulls = [
         ProjectPullItem(
-            number: 12, title: "Add dark mode", branch: "feature/dark-mode", url: "https://github.com/acme/hive/pull/12",
-            isDraft: false, author: "ada", updatedAt: nil, workspaceId: nil, workspaceName: nil
+            number: 12, title: "Add dark mode", branch: "feature/dark-mode",
+            isDraft: false, author: "ada", workspaceId: nil, workspaceName: nil
         ),
         ProjectPullItem(
-            number: 15, title: "Refactor login", branch: "refactor/login", url: "https://github.com/acme/hive/pull/15",
-            isDraft: true, author: "linus", updatedAt: nil, workspaceId: "ws-1", workspaceName: "lecce"
+            number: 15, title: "Refactor login", branch: "refactor/login",
+            isDraft: true, author: "linus", workspaceId: "ws-1", workspaceName: "lecce"
         ),
     ]
 
@@ -21,22 +21,21 @@ struct WorkspaceSourcePickerTests {
     ]
 
     private let issues = [
-        ProjectIssueItem(number: 42, title: "Login button unresponsive", url: "https://github.com/acme/hive/issues/42", author: "grace", updatedAt: nil),
+        ProjectIssueItem(number: 42, title: "Login button unresponsive", author: "grace"),
     ]
 
     private func sections(_ tab: WorkspaceSourceTab, _ query: String = "") -> [WorkspaceSourceSection] {
         WorkspaceSourcePicker.sections(tab: tab, query: query, pulls: pulls, branches: branches, issues: issues)
     }
 
-    private func rowIds(_ sections: [WorkspaceSourceSection]) -> [String] {
-        sections.flatMap(\.rows).map(\.id)
+    private func sources(_ sections: [WorkspaceSourceSection]) -> [CreateWorkspaceSource] {
+        sections.flatMap(\.rows).map(\.source)
     }
 
     @Test
     func pullRowsCarryDraftGlyphAndCheckedOutWorkspace() throws {
         let rows = try #require(sections(.pulls).first).rows
 
-        #expect(rows.map(\.id) == ["pr-12", "pr-15"])
         #expect(rows[0].glyph == .pr)
         #expect(rows[0].prefix == "#12")
         #expect(rows[0].detail == "ada")
@@ -49,34 +48,32 @@ struct WorkspaceSourcePickerTests {
     }
 
     @Test(arguments: [
-        ("dark", ["pr-12"]),
-        ("LINUS", ["pr-15"]),
-        ("refactor/", ["pr-15"]),
-        ("#15", ["pr-15"]),
+        ("dark", [CreateWorkspaceSource.pr(12)]),
+        ("LINUS", [.pr(15)]),
+        ("refactor/", [.pr(15)]),
+        ("#15", [.pr(15)]),
     ])
-    func pullSearchMatchesTitleAuthorBranchAndNumber(query: String, expected: [String]) {
-        #expect(rowIds(sections(.pulls, query)) == expected)
+    func pullSearchMatchesTitleAuthorBranchAndNumber(query: String, expected: [CreateWorkspaceSource]) {
+        #expect(sources(sections(.pulls, query)) == expected)
     }
 
     @Test
     func unknownNumberOffersManualRow() throws {
         let rows = try #require(sections(.pulls, "#99").first).rows
 
-        #expect(rows.map(\.id) == ["pr-manual-99"])
         #expect(rows[0].label == "Pull request #99")
         #expect(rows[0].prefix == "#99")
         #expect(rows[0].source == .pr(99))
 
         let issueRows = try #require(sections(.issues, "7").first).rows
-        #expect(issueRows.map(\.id) == ["issue-manual-7"])
         #expect(issueRows[0].label == "Issue #7")
         #expect(issueRows[0].source == .issue(7))
     }
 
     @Test
     func knownNumberOffersNoManualRow() {
-        #expect(rowIds(sections(.pulls, "12")) == ["pr-12"])
-        #expect(rowIds(sections(.issues, "#42")) == ["issue-42"])
+        #expect(sources(sections(.pulls, "12")) == [.pr(12)])
+        #expect(sources(sections(.issues, "#42")) == [.issue(42)])
     }
 
     @Test
@@ -84,7 +81,7 @@ struct WorkspaceSourcePickerTests {
         let result = sections(.branches)
 
         #expect(result.map(\.title) == ["Existing", "Remote", "Local"])
-        #expect(rowIds(result) == ["branch-feature/dark-mode", "branch-main", "branch-workspace/old"])
+        #expect(sources(result) == [.branch("feature/dark-mode"), .branch("main"), .branch("workspace/old")])
         let existing = result[0].rows[0]
         #expect(existing.workspaceId == "ws-2")
         #expect(existing.detail == "milan")
@@ -96,7 +93,7 @@ struct WorkspaceSourcePickerTests {
         let result = sections(.branches, "old")
 
         #expect(result.map(\.title) == ["Local"])
-        #expect(rowIds(result) == ["branch-workspace/old"])
+        #expect(sources(result) == [.branch("workspace/old")])
     }
 
     @Test
@@ -136,6 +133,11 @@ struct WorkspaceSourcePickerTests {
             in: "dark mode",
             projectURL: "https://github.com/acme/hive"
         ) == nil)
+    }
+
+    @Test
+    func zeroIsNotAValidManualIssueNumber() {
+        #expect(sections(.issues, "#0").isEmpty)
     }
 
     @Test

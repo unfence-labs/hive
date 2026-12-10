@@ -145,7 +145,7 @@ struct HubView: View {
                 project: project,
                 api: APIClient(),
                 onCreate: { source in await store.createWorkspace(in: project.id, from: source) },
-                onOpenWorkspace: openWorkspace
+                onOpenWorkspace: store.openWorkspace
             )
         }
         .sheet(item: $restoreProject) { project in
@@ -401,13 +401,6 @@ struct HubView: View {
         Task {
             await store.createWorkspace(in: projectId)
         }
-    }
-
-    /// Opens a workspace picked in the "New workspace from…" sheet because its
-    /// branch or PR is already checked out there.
-    private func openWorkspace(id: String) {
-        guard let workspace = store.projects.lazy.flatMap(\.workspaces).first(where: { $0.id == id }) else { return }
-        store.pendingNavigation = workspace
     }
 
     // MARK: - Activity

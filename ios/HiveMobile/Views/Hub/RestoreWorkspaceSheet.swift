@@ -11,7 +11,7 @@ struct RestoreWorkspaceSheet: View {
     let onRestore: (ArchivedWorkspaceItem) async -> String?
 
     /// Archive being restored or deleted; the whole sheet is inert while set.
-    private struct PendingAction: Equatable {
+    private struct PendingAction {
         let id: String
         let label: String
     }
@@ -31,7 +31,6 @@ struct RestoreWorkspaceSheet: View {
     var body: some View {
         NavigationStack {
             archiveList
-                .disabled(isBusy)
                 .searchable(
                     text: $query,
                     placement: .navigationBarDrawer(displayMode: .always),
@@ -39,16 +38,15 @@ struct RestoreWorkspaceSheet: View {
                 )
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                .disabled(isBusy)
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     PickerErrorFooter(message: errorMessage)
                 }
                 .hiveScreenBackground()
                 .navigationTitle("Restore workspace")
+                .navigationSubtitle(Text(HubProjectDisplay.name(for: project).plain))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .principal) {
-                        PickerSheetTitle(title: "Restore workspace", project: project)
-                    }
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Cancel") { dismiss() }
                             .disabled(isBusy)
@@ -93,6 +91,7 @@ struct RestoreWorkspaceSheet: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .disabled(!item.branchExists)
                 .opacity(isBusy && pending?.id != item.id ? 0.5 : 1)
                 .listRowBackground(WhisperColor.appBackground)
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
@@ -109,7 +108,6 @@ struct RestoreWorkspaceSheet: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .refreshable { await load() }
         .overlay { stateOverlay }
     }
 

@@ -3,22 +3,6 @@ import Testing
 @testable import HiveMobileStoresCore
 
 @MainActor
-private final class CreateFakeHubConnection: HubConnectionClient {
-    func connect() {}
-    func cancel() {}
-    func forceReconnect() {}
-    func send(_ message: HubIncoming) async -> Bool { true }
-    func sendSync(_ payload: HubSyncPayload, forceBootstrap: Bool) {}
-    func probeLiveness() {}
-}
-
-@MainActor
-private final class CreateCallRecorder {
-    var projectIds: [String] = []
-    var sources: [CreateWorkspaceSource?] = []
-}
-
-@MainActor
 struct ProjectStoreCreateWorkspaceTests {
     private func workspace(id: String, source: WorkspaceSource? = nil) -> Workspace {
         Workspace(
@@ -40,7 +24,7 @@ struct ProjectStoreCreateWorkspaceTests {
         let cache = ConversationStoreCache()
         return ProjectStore(
             storeCache: cache,
-            statusMonitor: HubStatusMonitor(storeCache: cache) { _ in CreateFakeHubConnection() },
+            statusMonitor: HubStatusMonitor(storeCache: cache) { _ in FakeHubConnection() },
             fetchProjects: {
                 [Project(
                     id: "p1",
@@ -61,7 +45,7 @@ struct ProjectStoreCreateWorkspaceTests {
 
     @Test
     func createFromSourceSendsSourceAndOpensWorkspace() async {
-        let recorder = CreateCallRecorder()
+        var sources: [CreateWorkspaceSource?] = []
         let prSource = WorkspaceSource(
             kind: "pr",
             branch: "feature/dark-mode",
@@ -72,8 +56,8 @@ struct ProjectStoreCreateWorkspaceTests {
             crossRepository: false
         )
         let store = makeStore(createWorkspace: { projectId, source in
-            recorder.projectIds.append(projectId)
-            recorder.sources.append(source)
+            #expect(projectId == "p1")
+            sources.append(source)
             return self.workspace(id: "w2", source: prSource)
         })
         await store.refresh()
@@ -81,8 +65,7 @@ struct ProjectStoreCreateWorkspaceTests {
         let error = await store.createWorkspace(in: "p1", from: .pr(12))
 
         #expect(error == nil)
-        #expect(recorder.projectIds == ["p1"])
-        #expect(recorder.sources == [CreateWorkspaceSource.pr(12)])
+        #expect(sources == [CreateWorkspaceSource.pr(12)])
         #expect(workspaceIds(store) == ["w1", "w2"])
         #expect(store.pendingNavigation?.id == "w2")
         #expect(store.pendingNavigation?.projectId == "p1")
@@ -91,18 +74,34 @@ struct ProjectStoreCreateWorkspaceTests {
     }
 
     @Test
+    func openingCheckedOutWorkspaceRefreshesAnEmptyHub() async {
+        let store = makeStore { _, _ in
+            Issue.record("Opening a checked-out workspace must not create one")
+            throw CancellationError()
+        }
+        let result = await store.openWorkspace(id: "w1")
+        #expect(result == nil)
+        #expect(store.pendingNavigation?.id == "w1")
+
+        store.pendingNavigation = nil
+        let missing = await store.openWorkspace(id: "gone")
+        #expect(missing != nil)
+        #expect(store.pendingNavigation == nil)
+    }
+
+    @Test
     func plainCreateSendsNoSource() async {
-        let recorder = CreateCallRecorder()
+        var sources: [CreateWorkspaceSource?] = []
         let store = makeStore(createWorkspace: { projectId, source in
-            recorder.projectIds.append(projectId)
-            recorder.sources.append(source)
+            #expect(projectId == "p1")
+            sources.append(source)
             return self.workspace(id: "w2")
         })
         await store.refresh()
 
         await store.createWorkspace(in: "p1")
 
-        #expect(recorder.sources == [nil])
+        #expect(sources == [nil])
         #expect(workspaceIds(store) == ["w1", "w2"])
         #expect(store.pendingNavigation?.id == "w2")
     }

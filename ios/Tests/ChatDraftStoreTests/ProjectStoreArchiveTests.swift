@@ -4,16 +4,6 @@ import Testing
 
 private struct ArchiveError: Error {}
 
-@MainActor
-private final class ArchiveFakeHubConnection: HubConnectionClient {
-    func connect() {}
-    func cancel() {}
-    func forceReconnect() {}
-    func send(_ message: HubIncoming) async -> Bool { true }
-    func sendSync(_ payload: HubSyncPayload, forceBootstrap: Bool) {}
-    func probeLiveness() {}
-}
-
 /// Holds an archive request open until the test resolves it, so mid-flight
 /// state can be asserted deterministically.
 @MainActor
@@ -104,7 +94,7 @@ struct ProjectStoreArchiveTests {
         restoreArchivedWorkspace: (@MainActor (String) async throws -> Workspace)? = nil
     ) -> (store: ProjectStore, cache: ConversationStoreCache) {
         let cache = ConversationStoreCache()
-        let monitor = HubStatusMonitor(storeCache: cache) { _ in ArchiveFakeHubConnection() }
+        let monitor = HubStatusMonitor(storeCache: cache) { _ in FakeHubConnection() }
         let store = ProjectStore(
             storeCache: cache,
             statusMonitor: monitor,
@@ -372,8 +362,8 @@ struct ProjectStoreArchiveTests {
         #expect(store.pendingNavigation?.projectId == "p1")
     }
 
-    @Test
-    func restoreLiftsTombstoneSoInFlightRefreshKeepsWorkspace() async {
+    @Test(arguments: [false, true])
+    func restoreSurvivesInFlightRefresh(snapshotContainsWorkspace: Bool) async {
         let fetchGate = ArchiveGate()
         let fetchCount = Counter()
         let (store, _) = makeStore(
@@ -382,6 +372,7 @@ struct ProjectStoreArchiveTests {
                 fetchCount.value += 1
                 if fetchCount.value > 1 {
                     try await fetchGate.wait()
+                    if !snapshotContainsWorkspace { return [self.sampleProject(workspaceIds: ["w1", "w3"])] }
                 }
                 return [self.sampleProject()]
             },
@@ -389,8 +380,6 @@ struct ProjectStoreArchiveTests {
         )
         await store.refresh()
 
-        // This refresh started before the archive, so it carries w2; the
-        // tombstone would hide it, but w2 is live again once restored.
         let refreshTask = Task { await store.refresh(force: true) }
         await fetchGate.entered()
         await store.archiveWorkspace(id: "w2")
@@ -399,7 +388,7 @@ struct ProjectStoreArchiveTests {
         fetchGate.resume()
         await refreshTask.value
 
-        #expect(workspaceIds(store) == ["w1", "w2", "w3"])
+        #expect(workspaceIds(store).sorted() == ["w1", "w2", "w3"])
     }
 
     @Test
