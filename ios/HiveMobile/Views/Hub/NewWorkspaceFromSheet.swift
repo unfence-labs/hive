@@ -91,7 +91,7 @@ struct NewWorkspaceFromSheet: View {
                 PickerErrorFooter(message: errorMessage)
             }
             .hiveScreenBackground()
-            .navigationTitle("New workspace from…")
+            .navigationTitle("New workspace")
             .navigationSubtitle(Text(HubProjectDisplay.name(for: project).plain))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -140,7 +140,9 @@ struct NewWorkspaceFromSheet: View {
             }
             .buttonStyle(.plain)
             .opacity(isBusy && row.id != pendingRowId ? 0.5 : 1)
+            .listRowInsets(EdgeInsets(top: 5, leading: HiveSpacing.lg, bottom: 5, trailing: HiveSpacing.lg))
             .listRowBackground(WhisperColor.appBackground)
+            .listRowSeparator(.hidden)
         }
     }
 

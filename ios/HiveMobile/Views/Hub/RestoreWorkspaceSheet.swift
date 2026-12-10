@@ -79,7 +79,9 @@ struct RestoreWorkspaceSheet: View {
             ForEach(rows) { item in
                 archiveRow(item)
                     .opacity(isBusy && pending?.id != item.id ? 0.5 : 1)
+                    .listRowInsets(EdgeInsets(top: 5, leading: HiveSpacing.lg, bottom: 5, trailing: HiveSpacing.lg))
                     .listRowBackground(WhisperColor.appBackground)
+                    .listRowSeparator(.hidden)
                     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button {
                             deleteTarget = item
@@ -134,11 +136,8 @@ struct RestoreWorkspaceSheet: View {
             } description: {
                 Text(message)
             } actions: {
-                Button("Retry") {
-                    archives = .loading
-                    Task { await load() }
-                }
-                .buttonStyle(.borderedProminent)
+                Button("Retry") { Task { await load() } }
+                    .buttonStyle(.borderedProminent)
             }
         case .loaded(let items):
             if items.isEmpty {
@@ -199,6 +198,7 @@ struct RestoreWorkspaceSheet: View {
     }
 
     private func load() async {
+        archives = .loading
         do {
             let items = try await api.fetchArchivedWorkspaces(projectId: project.id)
             archives = .loaded(items)
