@@ -9,12 +9,26 @@ enum APIError: Error, LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidURL: "Invalid URL"
-        case .httpError(let code, let msg): "HTTP \(code): \(msg)"
+        case .httpError(let code, let msg): Self.serverMessage(in: msg) ?? "HTTP \(code): \(msg)"
         case .decodingError(let err): "Decoding error: \(err.localizedDescription)"
         case .networkError(let err): "Network error: \(err.localizedDescription)"
         }
     }
 
+    /// The `error` (or `message`) field of a JSON error body, which is already
+    /// display-ready; mirrors `errorMessageFromResponseBody` in the web client.
+    private static func serverMessage(in body: String) -> String? {
+        guard let data = body.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        for key in ["error", "message"] {
+            if let value = (object[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !value.isEmpty {
+                return value
+            }
+        }
+        return nil
+    }
 }
 
 final class APIClient {
@@ -150,8 +164,33 @@ final class APIClient {
         try await get(path: "/api/ui-preferences")
     }
 
-    func createWorkspace(projectId: String) async throws -> Workspace {
-        try await post(path: "/api/projects/\(pathSegment(projectId))/workspaces")
+    func createWorkspace(projectId: String, source: CreateWorkspaceSource? = nil) async throws -> Workspace {
+        let body = try source.map { try JSONEncoder().encode(["source": $0]) }
+        return try await post(path: "/api/projects/\(pathSegment(projectId))/workspaces", body: body)
+    }
+
+    func fetchProjectBranches(projectId: String) async throws -> ProjectBranchesResponse {
+        try await get(path: "/api/projects/\(pathSegment(projectId))/branches")
+    }
+
+    func fetchProjectPulls(projectId: String) async throws -> ProjectPullsResponse {
+        try await get(path: "/api/projects/\(pathSegment(projectId))/pulls")
+    }
+
+    func fetchProjectIssues(projectId: String) async throws -> ProjectIssuesResponse {
+        try await get(path: "/api/projects/\(pathSegment(projectId))/issues")
+    }
+
+    func fetchArchivedWorkspaces(projectId: String) async throws -> [ArchivedWorkspaceItem] {
+        try await get(path: "/api/projects/\(pathSegment(projectId))/archives")
+    }
+
+    func restoreWorkspace(workspaceId: String) async throws -> Workspace {
+        try await post(path: "/api/workspaces/\(pathSegment(workspaceId))/restore")
+    }
+
+    func deleteArchivedWorkspace(workspaceId: String) async throws {
+        try await requestVoid("DELETE", path: "/api/workspaces/\(pathSegment(workspaceId))/archive")
     }
 
     func createProject(url: String) async throws -> Project {

@@ -38,6 +38,8 @@ final class ProjectStore {
     private let fetchProjectsClosure: @MainActor () async throws -> [Project]
     private let fetchPreferencesClosure: @MainActor () async throws -> UiPreferencesPayload
     private let archiveWorkspaceClosure: @MainActor (String) async throws -> Void
+    private let createWorkspaceClosure: @MainActor (String, CreateWorkspaceSource?) async throws -> Workspace
+    private let restoreArchivedWorkspaceClosure: @MainActor (String) async throws -> Workspace
     private var hasFetchedOnce = false
     private var lastRefreshedAt = Date.distantPast
     /// Tombstones for archived workspaces, keyed by the refresh generation
@@ -54,7 +56,9 @@ final class ProjectStore {
         statusMonitor: HubStatusMonitor? = nil,
         fetchProjects: (@MainActor () async throws -> [Project])? = nil,
         fetchPreferences: (@MainActor () async throws -> UiPreferencesPayload)? = nil,
-        archiveWorkspace: (@MainActor (String) async throws -> Void)? = nil
+        archiveWorkspace: (@MainActor (String) async throws -> Void)? = nil,
+        createWorkspace: (@MainActor (String, CreateWorkspaceSource?) async throws -> Workspace)? = nil,
+        restoreArchivedWorkspace: (@MainActor (String) async throws -> Workspace)? = nil
     ) {
         let client = APIClient()
         self.api = client
@@ -62,6 +66,10 @@ final class ProjectStore {
         self.fetchProjectsClosure = fetchProjects ?? { try await client.fetchProjects() }
         self.fetchPreferencesClosure = fetchPreferences ?? { try await client.fetchUiPreferences() }
         self.archiveWorkspaceClosure = archiveWorkspace ?? { try await client.archiveWorkspace(workspaceId: $0) }
+        self.createWorkspaceClosure = createWorkspace ?? { try await client.createWorkspace(projectId: $0, source: $1) }
+        self.restoreArchivedWorkspaceClosure = restoreArchivedWorkspace ?? {
+            try await client.restoreWorkspace(workspaceId: $0)
+        }
     }
 
     /// Whether the store has never successfully loaded data yet.
@@ -88,38 +96,79 @@ final class ProjectStore {
         defer { creatingWorkspaceProjectIds.remove(projectId) }
 
         do {
-            let created = try await api.createWorkspace(projectId: projectId)
-            guard let projectIndex = projects.firstIndex(where: { $0.id == projectId }) else {
-                return
-            }
-
-            let project = projects[projectIndex]
-            let workspace = Workspace(
-                id: created.id,
-                name: created.name,
-                branch: created.branch,
-                status: created.status,
-                createdAt: created.createdAt,
-                activeSessionId: created.activeSessionId,
-                projectName: project.name,
-                defaultBranch: created.defaultBranch,
-                sessionCount: 0,
-                projectId: project.id,
-                hasFavicon: project.hasFavicon
-            )
-
-            if !projects[projectIndex].workspaces.contains(where: { $0.id == workspace.id }) {
-                projects[projectIndex].workspaces.append(workspace)
-            }
-
-            statusMonitor.seedLastActivityDates(from: [workspace])
-            syncMonitoredWorkspaces()
-            pendingNavigation = workspace
+            let created = try await createWorkspaceClosure(projectId, nil)
+            insertAndOpen(created, inProject: projectId)
         } catch is CancellationError {
             // Ignore cancelled create requests when leaving the screen.
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Creates a workspace from a branch, PR, or issue for the "New workspace
+    /// from…" sheet. Returns the error to show inline, or nil on success.
+    func createWorkspace(in projectId: String, from source: CreateWorkspaceSource) async -> String? {
+        do {
+            let created = try await createWorkspaceClosure(projectId, source)
+            insertAndOpen(created, inProject: projectId)
+            return nil
+        } catch is CancellationError {
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// Restores an archived workspace for the "Restore workspace…" sheet.
+    /// Returns the error to show inline, or nil on success.
+    func restoreArchivedWorkspace(id: String, inProject projectId: String) async -> String? {
+        do {
+            let restored = try await restoreArchivedWorkspaceClosure(id)
+            // A restored workspace keeps its id: lift its archive tombstone so a
+            // refresh still in flight cannot hide it again.
+            archivedIds[restored.id] = nil
+            insertAndOpen(restored, inProject: projectId)
+            return nil
+        } catch is CancellationError {
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    /// Adds a workspace the server just created or restored to its project,
+    /// then navigates to it.
+    private func insertAndOpen(_ created: Workspace, inProject projectId: String) {
+        guard let projectIndex = projects.firstIndex(where: { $0.id == projectId }) else { return }
+
+        let workspace = Self.hubWorkspace(created, in: projects[projectIndex])
+        if !projects[projectIndex].workspaces.contains(where: { $0.id == workspace.id }) {
+            projects[projectIndex].workspaces.append(workspace)
+        }
+
+        statusMonitor.seedLastActivityDates(from: [workspace])
+        syncMonitoredWorkspaces()
+        pendingNavigation = workspace
+    }
+
+    /// A server workspace enriched with the parent project metadata the Hub reads.
+    private static func hubWorkspace(_ created: Workspace, in project: Project) -> Workspace {
+        Workspace(
+            id: created.id,
+            name: created.name,
+            branch: created.branch,
+            status: created.status,
+            createdAt: created.createdAt,
+            lastActivityAt: created.lastActivityAt,
+            activeSessionId: created.activeSessionId,
+            projectName: project.name,
+            defaultBranch: created.defaultBranch,
+            sessionCount: created.sessionCount ?? 0,
+            projectId: project.id,
+            hasFavicon: project.hasFavicon,
+            source: created.source,
+            draftPrompt: created.draftPrompt
+        )
     }
 
     func createProject(url: String) async -> String? {
@@ -146,21 +195,8 @@ final class ProjectStore {
 
         do {
             let project = try await apiCall()
-            let created = try await api.createWorkspace(projectId: project.id)
-
-            let workspace = Workspace(
-                id: created.id,
-                name: created.name,
-                branch: created.branch,
-                status: created.status,
-                createdAt: created.createdAt,
-                activeSessionId: created.activeSessionId,
-                projectName: project.name,
-                defaultBranch: created.defaultBranch,
-                sessionCount: 0,
-                projectId: project.id,
-                hasFavicon: project.hasFavicon
-            )
+            let created = try await createWorkspaceClosure(project.id, nil)
+            let workspace = Self.hubWorkspace(created, in: project)
 
             var newProject = project
             newProject.workspaces = [workspace]

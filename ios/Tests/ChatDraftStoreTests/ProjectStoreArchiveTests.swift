@@ -100,7 +100,8 @@ struct ProjectStoreArchiveTests {
 
     private func makeStore(
         archiveWorkspace: @escaping @MainActor (String) async throws -> Void,
-        fetchProjects: (@MainActor () async throws -> [Project])? = nil
+        fetchProjects: (@MainActor () async throws -> [Project])? = nil,
+        restoreArchivedWorkspace: (@MainActor (String) async throws -> Workspace)? = nil
     ) -> (store: ProjectStore, cache: ConversationStoreCache) {
         let cache = ConversationStoreCache()
         let monitor = HubStatusMonitor(storeCache: cache) { _ in ArchiveFakeHubConnection() }
@@ -109,7 +110,8 @@ struct ProjectStoreArchiveTests {
             statusMonitor: monitor,
             fetchProjects: fetchProjects ?? { [self.sampleProject()] },
             fetchPreferences: { .empty },
-            archiveWorkspace: archiveWorkspace
+            archiveWorkspace: archiveWorkspace,
+            restoreArchivedWorkspace: restoreArchivedWorkspace
         )
         return (store, cache)
     }
@@ -348,5 +350,73 @@ struct ProjectStoreArchiveTests {
 
         store.acknowledgeArchiveFailure()
         #expect(store.archiveFailed == false)
+    }
+
+    // MARK: - Restore
+
+    @Test
+    func restoreInsertsArchivedWorkspaceAndOpensIt() async {
+        let (store, _) = makeStore(
+            archiveWorkspace: { _ in },
+            restoreArchivedWorkspace: { id in self.sampleWorkspace(id: id) }
+        )
+        await store.refresh()
+        await store.archiveWorkspace(id: "w2")
+        #expect(workspaceIds(store) == ["w1", "w3"])
+
+        let error = await store.restoreArchivedWorkspace(id: "w2", inProject: "p1")
+
+        #expect(error == nil)
+        #expect(workspaceIds(store) == ["w1", "w3", "w2"])
+        #expect(store.pendingNavigation?.id == "w2")
+        #expect(store.pendingNavigation?.projectId == "p1")
+    }
+
+    @Test
+    func restoreLiftsTombstoneSoInFlightRefreshKeepsWorkspace() async {
+        let fetchGate = ArchiveGate()
+        let fetchCount = Counter()
+        let (store, _) = makeStore(
+            archiveWorkspace: { _ in },
+            fetchProjects: {
+                fetchCount.value += 1
+                if fetchCount.value > 1 {
+                    try await fetchGate.wait()
+                }
+                return [self.sampleProject()]
+            },
+            restoreArchivedWorkspace: { id in self.sampleWorkspace(id: id) }
+        )
+        await store.refresh()
+
+        // This refresh started before the archive, so it carries w2; the
+        // tombstone would hide it, but w2 is live again once restored.
+        let refreshTask = Task { await store.refresh(force: true) }
+        await fetchGate.entered()
+        await store.archiveWorkspace(id: "w2")
+        _ = await store.restoreArchivedWorkspace(id: "w2", inProject: "p1")
+
+        fetchGate.resume()
+        await refreshTask.value
+
+        #expect(workspaceIds(store) == ["w1", "w2", "w3"])
+    }
+
+    @Test
+    func failedRestoreReturnsServerMessageAndKeepsList() async {
+        let (store, _) = makeStore(
+            archiveWorkspace: { _ in },
+            restoreArchivedWorkspace: { _ in
+                throw APIError.httpError(statusCode: 409, message: #"{"error":"Branch no longer exists"}"#)
+            }
+        )
+        await store.refresh()
+        await store.archiveWorkspace(id: "w2")
+
+        let error = await store.restoreArchivedWorkspace(id: "w2", inProject: "p1")
+
+        #expect(error == "Branch no longer exists")
+        #expect(workspaceIds(store) == ["w1", "w3"])
+        #expect(store.pendingNavigation == nil)
     }
 }

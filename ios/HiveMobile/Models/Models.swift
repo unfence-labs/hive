@@ -150,6 +150,98 @@ struct WorkspaceSource: Codable, Hashable {
     let crossRepository: Bool?  // true for fork PRs: the branch is a local copy of the PR head
 }
 
+// MARK: - Workspace sources and archives
+
+/// `source` body of `POST /api/projects/:id/workspaces`, mirroring
+/// `CreateWorkspaceSourceInput` in `backend/src/types.ts`.
+enum CreateWorkspaceSource: Encodable, Hashable {
+    case branch(String)
+    case pr(Int)
+    case issue(Int)
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, branch, number
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .branch(let branch):
+            try container.encode("branch", forKey: .kind)
+            try container.encode(branch, forKey: .branch)
+        case .pr(let number):
+            try container.encode("pr", forKey: .kind)
+            try container.encode(number, forKey: .number)
+        case .issue(let number):
+            try container.encode("issue", forKey: .kind)
+            try container.encode(number, forKey: .number)
+        }
+    }
+}
+
+/// Item of `GET /api/projects/:id/branches`.
+struct ProjectBranchItem: Decodable, Hashable {
+    let name: String
+    /// True when the branch only exists in the local bare repo. Omitted when
+    /// the remote is unreachable.
+    let localOnly: Bool?
+    /// Set when the branch is already checked out in an existing workspace.
+    let workspaceId: String?
+    let workspaceName: String?
+}
+
+/// Item of `GET /api/projects/:id/pulls`.
+struct ProjectPullItem: Decodable, Hashable {
+    let number: Int
+    let title: String
+    let branch: String
+    let url: String
+    let isDraft: Bool
+    let author: String?
+    let updatedAt: String?
+    /// Set when the PR head branch is already checked out in a workspace.
+    let workspaceId: String?
+    let workspaceName: String?
+}
+
+/// Item of `GET /api/projects/:id/issues`.
+struct ProjectIssueItem: Decodable, Hashable {
+    let number: Int
+    let title: String
+    let url: String
+    let author: String?
+    let updatedAt: String?
+}
+
+struct ProjectBranchesResponse: Decodable {
+    let branches: [ProjectBranchItem]
+}
+
+/// `error` is set (with empty `pulls`) when GitHub could not be queried.
+struct ProjectPullsResponse: Decodable {
+    let pulls: [ProjectPullItem]
+    let error: String?
+}
+
+/// `error` is set (with empty `issues`) when GitHub could not be queried.
+struct ProjectIssuesResponse: Decodable {
+    let issues: [ProjectIssueItem]
+    let error: String?
+}
+
+/// Item of `GET /api/projects/:id/archives`.
+struct ArchivedWorkspaceItem: Decodable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let branch: String
+    let source: WorkspaceSource?
+    let archivedAt: String
+    /// False when the kept branch no longer exists; restore is refused.
+    let branchExists: Bool
+    /// True when deleting the archive also deletes its Hive-owned branch.
+    let deletesBranch: Bool
+}
+
 // MARK: - UI Preferences
 
 struct SidebarProjectFolder: Codable, Identifiable, Equatable {
