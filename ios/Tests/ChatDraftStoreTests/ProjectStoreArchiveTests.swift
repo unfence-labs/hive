@@ -4,16 +4,6 @@ import Testing
 
 private struct ArchiveError: Error {}
 
-@MainActor
-private final class ArchiveFakeHubConnection: HubConnectionClient {
-    func connect() {}
-    func cancel() {}
-    func forceReconnect() {}
-    func send(_ message: HubIncoming) async -> Bool { true }
-    func sendSync(_ payload: HubSyncPayload, forceBootstrap: Bool) {}
-    func probeLiveness() {}
-}
-
 /// Holds an archive request open until the test resolves it, so mid-flight
 /// state can be asserted deterministically.
 @MainActor
@@ -100,16 +90,18 @@ struct ProjectStoreArchiveTests {
 
     private func makeStore(
         archiveWorkspace: @escaping @MainActor (String) async throws -> Void,
-        fetchProjects: (@MainActor () async throws -> [Project])? = nil
+        fetchProjects: (@MainActor () async throws -> [Project])? = nil,
+        restoreArchivedWorkspace: (@MainActor (String) async throws -> Workspace)? = nil
     ) -> (store: ProjectStore, cache: ConversationStoreCache) {
         let cache = ConversationStoreCache()
-        let monitor = HubStatusMonitor(storeCache: cache) { _ in ArchiveFakeHubConnection() }
+        let monitor = HubStatusMonitor(storeCache: cache) { _ in FakeHubConnection() }
         let store = ProjectStore(
             storeCache: cache,
             statusMonitor: monitor,
             fetchProjects: fetchProjects ?? { [self.sampleProject()] },
             fetchPreferences: { .empty },
-            archiveWorkspace: archiveWorkspace
+            archiveWorkspace: archiveWorkspace,
+            restoreArchivedWorkspace: restoreArchivedWorkspace
         )
         return (store, cache)
     }
@@ -348,5 +340,72 @@ struct ProjectStoreArchiveTests {
 
         store.acknowledgeArchiveFailure()
         #expect(store.archiveFailed == false)
+    }
+
+    // MARK: - Restore
+
+    @Test
+    func restoreInsertsArchivedWorkspaceAndOpensIt() async {
+        let (store, _) = makeStore(
+            archiveWorkspace: { _ in },
+            restoreArchivedWorkspace: { id in self.sampleWorkspace(id: id) }
+        )
+        await store.refresh()
+        await store.archiveWorkspace(id: "w2")
+        #expect(workspaceIds(store) == ["w1", "w3"])
+
+        let error = await store.restoreArchivedWorkspace(id: "w2", inProject: "p1")
+
+        #expect(error == nil)
+        #expect(workspaceIds(store) == ["w1", "w3", "w2"])
+        #expect(store.pendingNavigation?.id == "w2")
+        #expect(store.pendingNavigation?.projectId == "p1")
+    }
+
+    @Test(arguments: [false, true])
+    func restoreSurvivesInFlightRefresh(snapshotContainsWorkspace: Bool) async {
+        let fetchGate = ArchiveGate()
+        let fetchCount = Counter()
+        let (store, _) = makeStore(
+            archiveWorkspace: { _ in },
+            fetchProjects: {
+                fetchCount.value += 1
+                if fetchCount.value > 1 {
+                    try await fetchGate.wait()
+                    if !snapshotContainsWorkspace { return [self.sampleProject(workspaceIds: ["w1", "w3"])] }
+                }
+                return [self.sampleProject()]
+            },
+            restoreArchivedWorkspace: { id in self.sampleWorkspace(id: id) }
+        )
+        await store.refresh()
+
+        let refreshTask = Task { await store.refresh(force: true) }
+        await fetchGate.entered()
+        await store.archiveWorkspace(id: "w2")
+        _ = await store.restoreArchivedWorkspace(id: "w2", inProject: "p1")
+
+        fetchGate.resume()
+        await refreshTask.value
+
+        #expect(workspaceIds(store).sorted() == ["w1", "w2", "w3"])
+    }
+
+    @Test
+    func failedRestoreReturnsServerMessageAndKeepsList() async {
+        let (store, _) = makeStore(
+            archiveWorkspace: { _ in },
+            restoreArchivedWorkspace: { _ in
+                throw APIError.httpError(statusCode: 409, message: #"{"error":"Branch no longer exists"}"#)
+            }
+        )
+        await store.refresh()
+        await store.archiveWorkspace(id: "w2")
+
+        let error = await store.restoreArchivedWorkspace(id: "w2", inProject: "p1")
+
+        #expect(error == "Branch no longer exists")
+        #expect(workspaceIds(store) == ["w1", "w3"])
+        #expect(store.pendingNavigation == nil)
     }
 }

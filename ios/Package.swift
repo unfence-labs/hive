@@ -57,7 +57,8 @@ let package = Package(
                 "Stores/TokenFormatting.swift",
                 "Stores/ToolDisplay.swift",
                 "Stores/ToolInputParsing.swift",
-                "Stores/WorkspaceDiff.swift"
+                "Stores/WorkspaceDiff.swift",
+                "Stores/WorkspaceSourcePicker.swift"
             ]
         ),
         .testTarget(

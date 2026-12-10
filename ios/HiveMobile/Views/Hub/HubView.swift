@@ -13,6 +13,8 @@ struct HubView: View {
     var openSettings: (() -> Void)?
     @State private var showAddProject = false
     @State private var workspaceToArchive: Workspace?
+    @State private var workspaceFromProject: Project?
+    @State private var restoreProject: Project?
     @State private var sectionExpansionOverrides: [String: Bool] = HubView.loadExpansionOverrides(
         key: HubView.sectionExpansionKey
     )
@@ -136,6 +138,21 @@ struct HubView: View {
                 api: APIClient(),
                 onClone: { url in await store.createProject(url: url) },
                 onCreate: { name, visibility in await store.createNewProject(name: name, visibility: visibility) }
+            )
+        }
+        .sheet(item: $workspaceFromProject) { project in
+            NewWorkspaceFromSheet(
+                project: project,
+                api: APIClient(),
+                onCreate: { source in await store.createWorkspace(in: project.id, from: source) },
+                onOpenWorkspace: store.openWorkspace
+            )
+        }
+        .sheet(item: $restoreProject) { project in
+            RestoreWorkspaceSheet(
+                project: project,
+                api: APIClient(),
+                onRestore: { item in await store.restoreArchivedWorkspace(id: item.id, inProject: project.id) }
             )
         }
         .alert(
@@ -296,7 +313,9 @@ struct HubView: View {
                 activity: activitySummary(for: project),
                 isCreatingWorkspace: store.creatingWorkspaceProjectIds.contains(project.id),
                 onToggle: { setProject(project.id, expanded: !expanded) },
-                onAddWorkspace: { handleCreateWorkspace(for: project.id) }
+                onAddWorkspace: { handleCreateWorkspace(for: project.id) },
+                onAddWorkspaceFrom: { workspaceFromProject = project },
+                onRestoreWorkspace: { restoreProject = project }
             )
 
             if expanded {

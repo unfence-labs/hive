@@ -67,6 +67,8 @@ struct HubProjectRow: View {
     let isCreatingWorkspace: Bool
     let onToggle: () -> Void
     let onAddWorkspace: () -> Void
+    let onAddWorkspaceFrom: () -> Void
+    let onRestoreWorkspace: () -> Void
 
     private var displayName: HubProjectDisplayName {
         HubProjectDisplay.name(for: project)
@@ -94,7 +96,13 @@ struct HubProjectRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel(displayName.plain)
 
-            Button(action: onAddWorkspace) {
+            // Tap creates right away; touch and hold offers the desktop "+"
+            // context menu variants.
+            Menu {
+                Button("New workspace", systemImage: "plus", action: onAddWorkspace)
+                Button("New workspace from…", systemImage: "arrow.triangle.branch", action: onAddWorkspaceFrom)
+                Button("Restore workspace…", systemImage: "arrow.uturn.backward", action: onRestoreWorkspace)
+            } label: {
                 Group {
                     if isCreatingWorkspace {
                         ProgressView()
@@ -106,10 +114,20 @@ struct HubProjectRow: View {
                 }
                 .frame(width: 28, height: 28)
                 .background(WhisperColor.toolIconBg, in: Circle())
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+            } primaryAction: {
+                onAddWorkspace()
             }
+            .menuStyle(.button)
             .buttonStyle(.plain)
+            .menuOrder(.fixed)
+            // 44pt hit target around the 28pt circle, without changing the row layout.
+            .padding(-8)
             .disabled(isCreatingWorkspace)
             .accessibilityLabel("Add workspace to \(displayName.plain)")
+            .accessibilityAction(named: "New workspace from…", onAddWorkspaceFrom)
+            .accessibilityAction(named: "Restore workspace…", onRestoreWorkspace)
         }
         .padding(.vertical, 2)
     }
