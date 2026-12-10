@@ -98,7 +98,9 @@ final class ProjectStore {
 
         do {
             let created = try await createWorkspaceClosure(projectId, nil)
-            insertAndOpen(created, inProject: projectId)
+            if let error = await insertAndOpen(created, inProject: projectId) {
+                errorMessage = error
+            }
         } catch is CancellationError {
             // Ignore cancelled create requests when leaving the screen.
         } catch {
@@ -106,6 +108,8 @@ final class ProjectStore {
         }
     }
 
+    /// Opens a workspace already in the Hub, refreshing once on a cache miss so
+    /// it is subscribed before navigation. Returns the error to show inline.
     func openWorkspace(id: String) async -> String? {
         func lookup() -> Workspace? {
             projects.lazy.flatMap(\.workspaces).first { $0.id == id }
@@ -127,8 +131,7 @@ final class ProjectStore {
     func createWorkspace(in projectId: String, from source: CreateWorkspaceSource) async -> String? {
         do {
             let created = try await createWorkspaceClosure(projectId, source)
-            insertAndOpen(created, inProject: projectId)
-            return nil
+            return await insertAndOpen(created, inProject: projectId)
         } catch {
             return error.localizedDescription
         }
@@ -142,8 +145,7 @@ final class ProjectStore {
             // A restored workspace keeps its id: lift its archive tombstone so a
             // refresh still in flight cannot hide it again.
             archivedIds[restored.id] = nil
-            insertAndOpen(restored, inProject: projectId)
-            return nil
+            return await insertAndOpen(restored, inProject: projectId)
         } catch {
             return error.localizedDescription
         }
@@ -151,10 +153,10 @@ final class ProjectStore {
 
     /// Adds a workspace the server just created or restored to its project,
     /// then navigates to it.
-    private func insertAndOpen(_ created: Workspace, inProject projectId: String) {
+    private func insertAndOpen(_ created: Workspace, inProject projectId: String) async -> String? {
         guard let projectIndex = projects.firstIndex(where: { $0.id == projectId }) else {
-            pendingNavigation = created
-            return
+            // Refresh Hub membership before opening a workspace that needs live events.
+            return await openWorkspace(id: created.id)
         }
         if isLoading { insertedDuringRefresh.insert(created.id) }
 
@@ -166,6 +168,7 @@ final class ProjectStore {
         statusMonitor.seedLastActivityDates(from: [workspace])
         syncMonitoredWorkspaces()
         pendingNavigation = workspace
+        return nil
     }
 
     /// A server workspace enriched with the parent project metadata the Hub reads.

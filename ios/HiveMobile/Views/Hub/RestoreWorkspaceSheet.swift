@@ -77,38 +77,49 @@ struct RestoreWorkspaceSheet: View {
     private var archiveList: some View {
         List {
             ForEach(rows) { item in
-                Button {
-                    restore(item)
-                } label: {
-                    WorkspacePickerRow(
-                        glyph: WorkspaceSourceGlyph(sourceKind: item.source?.kind),
-                        prefix: item.source?.number.map { "#\($0)" },
-                        title: item.name,
-                        detail: item.branch,
-                        trailing: trailingLabel(item),
-                        isPending: pending?.id == item.id,
-                        isMuted: !item.branchExists
-                    )
-                }
-                .buttonStyle(.plain)
-                .disabled(!item.branchExists)
-                .opacity(isBusy && pending?.id != item.id ? 0.5 : 1)
-                .listRowBackground(WhisperColor.appBackground)
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button {
-                        deleteTarget = item
-                    } label: {
-                        Image(systemName: "trash")
-                            .imageScale(.small)
+                archiveRow(item)
+                    .opacity(isBusy && pending?.id != item.id ? 0.5 : 1)
+                    .listRowBackground(WhisperColor.appBackground)
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                        Button {
+                            deleteTarget = item
+                        } label: {
+                            Image(systemName: "trash")
+                                .imageScale(.small)
+                        }
+                        .tint(WhisperColor.danger)
+                        .accessibilityLabel("Delete \(item.name)")
                     }
-                    .tint(WhisperColor.danger)
-                    .accessibilityLabel("Delete \(item.name)")
-                }
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .overlay { stateOverlay }
+    }
+
+    /// Restorable archives are buttons; a "Branch missing" row is plain so it
+    /// offers no restore action, while keeping the row's delete swipe.
+    @ViewBuilder
+    private func archiveRow(_ item: ArchivedWorkspaceItem) -> some View {
+        let row = WorkspacePickerRow(
+            glyph: WorkspaceSourceGlyph(sourceKind: item.source?.kind),
+            prefix: item.source?.number.map { "#\($0)" },
+            title: item.name,
+            detail: item.branch,
+            trailing: trailingLabel(item),
+            isPending: pending?.id == item.id,
+            isMuted: !item.branchExists
+        )
+        if item.branchExists {
+            Button {
+                restore(item)
+            } label: {
+                row
+            }
+            .buttonStyle(.plain)
+        } else {
+            row.accessibilityValue("Restore unavailable")
+        }
     }
 
     @ViewBuilder
@@ -153,7 +164,7 @@ struct RestoreWorkspaceSheet: View {
     // MARK: - Actions
 
     private func restore(_ item: ArchivedWorkspaceItem) {
-        guard item.branchExists, !isBusy else { return }
+        guard !isBusy else { return }
         pending = PendingAction(id: item.id, label: "Restoring…")
         errorMessage = nil
         Task {

@@ -89,6 +89,18 @@ struct ProjectStoreCreateWorkspaceTests {
         #expect(store.pendingNavigation == nil)
     }
 
+    @Test(arguments: [true, false])
+    func missingProjectRequiresHubMembershipBeforeNavigation(workspaceExists: Bool) async {
+        let id = workspaceExists ? "w1" : "gone"
+        let store = makeStore { _, _ in self.workspace(id: id) }
+
+        let error = await store.createWorkspace(in: "p1", from: .pr(12))
+
+        #expect((error == nil) == workspaceExists)
+        #expect(store.pendingNavigation?.id == (workspaceExists ? id : nil))
+        #expect(store.pendingNavigation?.projectId == (workspaceExists ? "p1" : nil))
+    }
+
     @Test
     func plainCreateSendsNoSource() async {
         var sources: [CreateWorkspaceSource?] = []
