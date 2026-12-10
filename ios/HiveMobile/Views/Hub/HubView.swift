@@ -2,9 +2,10 @@ import SwiftUI
 
 private enum HubLayout {
     static let projectIndent: CGFloat = 16
-    static let workspaceIndent: CGFloat = 16
-    static let hierarchyLineInset: CGFloat = 5
+    static let workspaceIndent: CGFloat = projectIndent + 16
     static let projectIconCenterX: CGFloat = 10
+    static let sectionGuideX: CGFloat = 5
+    static let projectGuideX: CGFloat = projectIndent + projectIconCenterX
 }
 
 struct HubView: View {
@@ -32,21 +33,25 @@ struct HubView: View {
             WhisperColor.appBackground
                 .ignoresSafeArea()
 
+            // One List row per header, project, and workspace: a context menu
+            // lifts its whole row, so workspaces must not share a row.
             List {
                 Group {
                     if store.projects.isEmpty {
                         emptyState
+                            .padding(.top, HiveSpacing.md)
                     } else if !searchText.isEmpty, displayedSections.isEmpty {
                         ContentUnavailableView.search(text: searchText)
-                            .padding(.top, 40)
+                            .padding(.top, 40 + HiveSpacing.md)
                     } else {
                         ForEach(displayedSections) { section in
-                            sectionView(section)
+                            sectionRows(section)
                         }
                     }
                 }
+                // Rows carry their own top gap so tree guides can span it.
                 .listRowInsets(EdgeInsets(
-                    top: HiveSpacing.md,
+                    top: 0,
                     leading: HiveSpacing.lg,
                     bottom: 0,
                     trailing: HiveSpacing.lg
@@ -55,6 +60,7 @@ struct HubView: View {
                 .listRowSeparator(.hidden)
             }
             .listStyle(.plain)
+            .environment(\.defaultMinListRowHeight, 0)
             .scrollBounceBehavior(.always)
             .scrollContentBackground(.hidden)
             .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always))
@@ -279,96 +285,88 @@ struct HubView: View {
         return ids
     }
 
-    private func sectionView(_ section: HubSection) -> some View {
+    @ViewBuilder
+    private func sectionRows(_ section: HubSection) -> some View {
         let expanded = isSectionExpanded(section)
 
-        return VStack(alignment: .leading, spacing: HiveSpacing.sm) {
-            HubFolderHeader(
-                title: section.title,
-                projectCount: section.projectCount,
-                workspaceCount: section.workspaceCount,
-                isExpanded: expanded,
-                activity: activitySummary(for: section),
-                onToggle: { setSection(section, expanded: !expanded) }
-            )
+        HubFolderHeader(
+            title: section.title,
+            projectCount: section.projectCount,
+            workspaceCount: section.workspaceCount,
+            isExpanded: expanded,
+            activity: activitySummary(for: section),
+            onToggle: { setSection(section, expanded: !expanded) }
+        )
+        .padding(.top, HiveSpacing.md)
 
-            if expanded {
-                VStack(alignment: .leading, spacing: HiveSpacing.xs) {
-                    ForEach(section.projects) { node in
-                        projectView(node.project)
-                    }
-                }
-                .hubHierarchyGuide(indent: HubLayout.projectIndent)
-                .transition(.opacity)
-            }
-        }
-    }
-
-    private func projectView(_ project: Project) -> some View {
-        let expanded = isProjectExpanded(project)
-
-        return VStack(alignment: .leading, spacing: HiveSpacing.xs) {
-            HubProjectRow(
-                project: project,
-                activity: activitySummary(for: project),
-                isCreatingWorkspace: store.creatingWorkspaceProjectIds.contains(project.id),
-                onToggle: { setProject(project.id, expanded: !expanded) },
-                onAddWorkspace: { handleCreateWorkspace(for: project.id) },
-                onAddWorkspaceFrom: { workspaceFromProject = project },
-                onRestoreWorkspace: { restoreProject = project }
-            )
-
-            if expanded {
-                projectWorkspaceContent(project)
-                    .transition(.opacity)
+        if expanded {
+            ForEach(section.projects) { node in
+                projectRows(node.project, isFirst: node.id == section.projects.first?.id)
             }
         }
     }
 
     @ViewBuilder
-    private func projectWorkspaceContent(_ project: Project) -> some View {
-        if project.workspaces.isEmpty {
-            Text("No active workspaces")
-                .font(.caption)
-                .foregroundStyle(WhisperColor.textMuted)
-                .padding(.vertical, HiveSpacing.xs)
-                .hubHierarchyGuide(
-                    indent: HubLayout.workspaceIndent,
-                    lineInset: HubLayout.projectIconCenterX
-                )
-        } else {
-            VStack(spacing: HiveSpacing.xs) {
-                ForEach(sortedWorkspaces(project.workspaces)) { workspace in
-                    // NavigationLinks nested in this shared List row activate together.
-                    Button {
-                        navigationPath.append(workspace)
-                    } label: {
-                        HStack(spacing: HiveSpacing.xs) {
-                            HubWorkspaceRow(
-                                workspace: workspace,
-                                monitor: store.statusMonitor
-                            )
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(WhisperColor.textMuted)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        let streaming = store.statusMonitor.isStreaming(workspace.id)
-                        Button("Archive", systemImage: "archivebox", role: .destructive) {
-                            workspaceToArchive = workspace
-                        }
-                        .tint(streaming ? nil : .red)
-                        .disabled(streaming)
-                    }
+    private func projectRows(_ project: Project, isFirst: Bool) -> some View {
+        let expanded = isProjectExpanded(project)
+
+        HubProjectRow(
+            project: project,
+            activity: activitySummary(for: project),
+            isCreatingWorkspace: store.creatingWorkspaceProjectIds.contains(project.id),
+            onToggle: { setProject(project.id, expanded: !expanded) },
+            onAddWorkspace: { handleCreateWorkspace(for: project.id) },
+            onAddWorkspaceFrom: { workspaceFromProject = project },
+            onRestoreWorkspace: { restoreProject = project }
+        )
+        .hubTreeRow(
+            gap: isFirst ? HiveSpacing.sm : HiveSpacing.xs,
+            indent: HubLayout.projectIndent,
+            guides: [HubTreeGuide(x: HubLayout.sectionGuideX, continuesFromAbove: !isFirst)]
+        )
+
+        if expanded {
+            if project.workspaces.isEmpty {
+                Text("No active workspaces")
+                    .font(.caption)
+                    .foregroundStyle(WhisperColor.textMuted)
+                    .padding(.vertical, HiveSpacing.xs)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .hubWorkspaceTreeRow(isFirst: true)
+            } else {
+                let workspaces = sortedWorkspaces(project.workspaces)
+                ForEach(workspaces) { workspace in
+                    workspaceRow(workspace)
+                        .hubWorkspaceTreeRow(isFirst: workspace.id == workspaces.first?.id)
                 }
             }
-            .hubHierarchyGuide(
-                indent: HubLayout.workspaceIndent,
-                lineInset: HubLayout.projectIconCenterX
-            )
+        }
+    }
+
+    private func workspaceRow(_ workspace: Workspace) -> some View {
+        Button {
+            navigationPath.append(workspace)
+        } label: {
+            HStack(spacing: HiveSpacing.xs) {
+                HubWorkspaceRow(
+                    workspace: workspace,
+                    monitor: store.statusMonitor
+                )
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(WhisperColor.textMuted)
+                    .accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(.plain)
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contextMenu {
+            let streaming = store.statusMonitor.isStreaming(workspace.id)
+            Button("Archive", systemImage: "archivebox", role: .destructive) {
+                workspaceToArchive = workspace
+            }
+            .tint(streaming ? nil : .red)
+            .disabled(streaming)
         }
     }
 
@@ -580,15 +578,38 @@ private struct HubUnreachableState: View {
     }
 }
 
+/// A vertical tree guide drawn in one Hub row. A guide that continues from
+/// the row above spans the row's top gap; one that starts here begins at the
+/// row content.
+private struct HubTreeGuide {
+    let x: CGFloat
+    let continuesFromAbove: Bool
+}
+
 private extension View {
-    func hubHierarchyGuide(indent: CGFloat, lineInset: CGFloat = HubLayout.hierarchyLineInset) -> some View {
+    func hubTreeRow(gap: CGFloat, indent: CGFloat, guides: [HubTreeGuide]) -> some View {
         padding(.leading, indent)
-            .overlay(alignment: .leading) {
-                Rectangle()
-                    .fill(WhisperColor.hubStructure)
-                    .frame(width: 1)
-                    .padding(.leading, lineInset)
+            .padding(.top, gap)
+            .overlay(alignment: .topLeading) {
+                ForEach(guides, id: \.x) { guide in
+                    Rectangle()
+                        .fill(WhisperColor.hubStructure)
+                        .frame(width: 1)
+                        .padding(.top, guide.continuesFromAbove ? 0 : gap)
+                        .padding(.leading, guide.x)
+                }
             }
+    }
+
+    func hubWorkspaceTreeRow(isFirst: Bool) -> some View {
+        hubTreeRow(
+            gap: HiveSpacing.xs,
+            indent: HubLayout.workspaceIndent,
+            guides: [
+                HubTreeGuide(x: HubLayout.sectionGuideX, continuesFromAbove: true),
+                HubTreeGuide(x: HubLayout.projectGuideX, continuesFromAbove: !isFirst)
+            ]
+        )
     }
 }
 
