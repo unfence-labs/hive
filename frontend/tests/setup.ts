@@ -57,8 +57,10 @@ if (typeof window !== "undefined" && !window.matchMedia) {
   });
 }
 
-if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
-  Element.prototype.scrollIntoView = vi.fn();
+if (typeof Element !== "undefined") {
+  Element.prototype.scrollIntoView ??= vi.fn();
+  // Streamdown scrolls streaming code blocks to the bottom on animation frames.
+  Element.prototype.scrollTo ??= vi.fn();
 }
 
 // CodeMirror measures DOM ranges for cursor and selection rendering. jsdom does
