@@ -23,7 +23,7 @@
     "@fastify/cors": "^11.4.3",
     "@fastify/websocket": "^11.3.8",
     "@hive/shared": "^0.1.0",
-    "croner": "^10.0.1",
+    "croner": "^11.1.0",
     "fastify": "^5.12.8",
     "nanoid": "^6.0.2",
     "node-pty": "^1.1.0",
@@ -36,6 +36,6 @@
     "@types/ws": "^8.18.2",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.12"
+    "vitest": "^5.1.2"
   }
 }
