@@ -859,6 +859,26 @@ describe("CodexAppServerSession normalized events", () => {
       params: { primary: { remaining: 0, resetAt: "2026-05-19T00:00:00Z" } },
     }) + "\n");
     proc._stdout.push(JSON.stringify({
+      method: "account/updated",
+      params: { authMode: "chatgpt", planType: "pro", reason: "workspaceRoutingReady" },
+    }) + "\n");
+    proc._stdout.push(JSON.stringify({
+      method: "skills/changed",
+      params: {},
+    }) + "\n");
+    proc._stdout.push(JSON.stringify({
+      method: "thread/readState/changed",
+      params: { threadId: "thread-1", readState: { firstUnread: { type: "turn", turnId: "turn-1" }, revision: "rev-1" } },
+    }) + "\n");
+    proc._stdout.push(JSON.stringify({
+      method: "turn/moderationMetadata",
+      params: {
+        threadId: "thread-1",
+        turnId: "turn-1",
+        metadata: { prompt: { omnimod: { protection_type: "omnimod", outputs: [] } } },
+      },
+    }) + "\n");
+    proc._stdout.push(JSON.stringify({
       method: "turn/diff/updated",
       params: { threadId: "thread-1", turnId: "turn-1", diff: "diff --git a/app.ts b/app.ts" },
     }) + "\n");
