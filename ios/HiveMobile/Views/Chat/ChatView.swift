@@ -1,19 +1,80 @@
 import SwiftUI
 
-private struct ChatReadProgress: Hashable {
-    let isReady: Bool
-    let assistantMessageCount: Int
+/// Keep the first frame of an uncached destination independent of the transcript,
+/// the composer and its photo picker. The session stays open across loading and retry.
+struct ChatView: View {
+    let workspace: Workspace
+    let session: SessionMetadata
+    let store: ConversationStore
+
+    @Environment(ProjectStore.self) private var projectStore
+    @State private var showSlowRefresh = false
+
+    private var navigationTitle: String {
+        workspace.projectName ?? workspace.name
+    }
+
+    private var navigationSubtitle: String {
+        if store.historyLoadFailed(for: session.sessionId), !store.messages.isEmpty {
+            return "Couldn't refresh conversation"
+        }
+        if showSlowRefresh { return "Updating conversation…" }
+        return "\(workspace.name) · \(store.branchInfo?.name ?? workspace.branch)"
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if store.isLoadingHistory(for: session.sessionId) {
+                ConversationLoadingSkeleton()
+            } else {
+                ChatContent(workspace: workspace, session: session, store: store)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .hiveScreenBackground()
+        .navigationTitle(navigationTitle)
+        .navigationSubtitle(Text(navigationSubtitle))
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await setup() }
+        .task(id: store.isRefreshingHistory(for: session.sessionId)) {
+            showSlowRefresh = false
+            guard store.isRefreshingHistory(for: session.sessionId) else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { showSlowRefresh = true }
+        }
+        .onDisappear {
+            store.closeSession(session.sessionId)
+            projectStore.statusMonitor.clearViewingSession(workspaceId: workspace.id, sessionId: session.sessionId)
+        }
+    }
+
+    private func setup() async {
+        guard !Task.isCancelled else { return }
+        let selectedSessionId = session.sessionId
+        let monitor = projectStore.statusMonitor
+        monitor.setViewingWorkspace(workspace.id, sessionId: selectedSessionId)
+        let switching = store.sessionId != selectedSessionId
+        store.openSession(selectedSessionId) { [weak store, api = projectStore.api, workspace] sessionId in
+            Task { @MainActor [weak store] in
+                guard let store, store.isChatVisible else { return }
+                await store.loadHistoryIfNeeded(for: sessionId) { since in
+                    try await api.fetchMessages(workspaceId: workspace.id, sessionId: sessionId, since: since)
+                }
+            }
+        }
+        if switching || monitor.isStreaming(workspaceId: workspace.id, sessionId: selectedSessionId) {
+            _ = await store.send?(.switchSession(sessionId: selectedSessionId))
+        }
+    }
 }
 
-struct ChatView: View {
+private struct ChatContent: View {
     let workspace: Workspace
     let session: SessionMetadata
     let store: ConversationStore
 
     @State private var timelineExpansion = ConversationTimelineExpansion()
     @State private var draft = ""
-    @State private var showSkeleton = false
-    @State private var showSlowRefresh = false
     @State private var planModeEnabled = false
     @State private var thinkingLevel: ThinkingLevel = .high
     @State private var fastModeEnabled = false
@@ -41,7 +102,6 @@ struct ChatView: View {
     @Environment(ModelCatalog.self) private var modelCatalog
     @Environment(ProjectStore.self) private var projectStore
 
-    private let api = APIClient()
     private let draftStore = ChatDraftStore.shared
 
     private var lockedProvider: String? {
@@ -82,7 +142,7 @@ struct ChatView: View {
 
     private func applySessionRunOptions() {
         selectedModelId = initialModelId()
-        planModeEnabled = session.lastRunOptions?.planMode ?? false
+        planModeEnabled = store.agentPlanMode ?? session.lastRunOptions?.planMode ?? false
         thinkingLevel = session.lastRunOptions?.thinkingLevel ?? .high
         fastModeEnabled = session.lastRunOptions?.fastMode ?? false
         outputStyle = session.lastRunOptions?.outputStyle ?? .default
@@ -104,44 +164,19 @@ struct ChatView: View {
         ContextUsageData.derive(from: store.messages, contextWindow: selectedModel?.contextWindow)
     }
 
-    private var navigationTitle: String {
-        workspace.projectName ?? workspace.name
-    }
-
-    private var navigationSubtitle: String {
-        if store.historyLoadFailed(for: session.sessionId), !store.messages.isEmpty {
-            return "Couldn't refresh conversation"
-        }
-        if showSlowRefresh { return "Updating conversation…" }
-        return "\(workspace.name) · \(store.branchInfo?.name ?? workspace.branch)"
-    }
-
     private var pendingToolUseIds: Set<String> {
         Set(store.pendingToolInputs.map(\.toolUseId))
     }
 
-    private var isLoading: Bool {
-        store.isLoadingHistory(for: session.sessionId)
-    }
-
-    private var readProgress: ChatReadProgress {
-        ChatReadProgress(
-            isReady: !isLoading,
-            assistantMessageCount: store.messages.lazy.filter {
-                $0.role == .assistant && (!$0.content.isEmpty || $0.cancelled == true)
-            }.count
-        )
+    private var renderedAssistantCount: Int {
+        store.messages.lazy.filter {
+            $0.role == .assistant && (!$0.content.isEmpty || $0.cancelled == true)
+        }.count
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            if isLoading {
-                if showSkeleton {
-                    ConversationLoadingSkeleton()
-                } else {
-                    Spacer()
-                }
-            } else if store.messages.isEmpty && streamingMessage == nil && !store.isStreaming {
+            if store.messages.isEmpty && streamingMessage == nil && !store.isStreaming {
                 Spacer()
                 if store.historyLoadFailed(for: session.sessionId) {
                     VStack(spacing: 12) {
@@ -265,13 +300,12 @@ struct ChatView: View {
 
             // Give the list only the space above the entire composer, including
             // restored drafts, attachments, suggestions and the task tracker.
-            if !findOpen, store.sessionId == session.sessionId {
+            if !findOpen {
                 composerStack
                     .layoutPriority(1)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .hiveScreenBackground()
         .overlay(alignment: .bottomTrailing) {
             if findOpen {
                 ConversationFindNavigator(
@@ -307,16 +341,13 @@ struct ChatView: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .navigationTitle(navigationTitle)
-        .navigationSubtitle(Text(navigationSubtitle))
-        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(action: openFind) {
                     Image(systemName: "magnifyingglass")
                 }
                 .accessibilityLabel("Search in conversation")
-                .disabled(isLoading || store.messages.isEmpty)
+                .disabled(store.messages.isEmpty)
             }
         }
         .toolbar(findOpen ? .hidden : .automatic, for: .navigationBar)
@@ -336,16 +367,19 @@ struct ChatView: View {
                 showQuestionSheet = false
             }
         }
-        .task { await setup() }
+        .onAppear {
+            restoreDraft(for: session.sessionId)
+            // Initial history may already contain an unanswered question.
+            showQuestionSheet = !store.pendingToolInputs.isEmpty
+        }
         .task { await modelCatalog.loadIfNeeded() }
-        .task(id: readProgress) {
-            guard readProgress.isReady else { return }
+        .task(id: renderedAssistantCount) {
             await Task.yield()
             guard !Task.isCancelled else { return }
             projectStore.statusMonitor.updateRenderedAssistantCount(
                 workspaceId: workspace.id,
                 sessionId: session.sessionId,
-                count: readProgress.assistantMessageCount
+                count: renderedAssistantCount
             )
         }
         .task(id: findQuery) {
@@ -358,22 +392,6 @@ struct ChatView: View {
         .onChange(of: store.messages) {
             if findOpen, !findModel.query.isEmpty {
                 findModel.update(messages: findableMessages, query: findModel.query)
-            }
-        }
-        .task(id: store.isRefreshingHistory(for: session.sessionId)) {
-            showSlowRefresh = false
-            guard store.isRefreshingHistory(for: session.sessionId) else { return }
-            try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { showSlowRefresh = true }
-        }
-        .task(id: isLoading) {
-            guard isLoading else {
-                showSkeleton = false
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(300))
-            if !Task.isCancelled {
-                showSkeleton = true
             }
         }
         .onChange(of: modelCatalog.isLoaded) {
@@ -410,11 +428,7 @@ struct ChatView: View {
                 if let fallback { selectedModelId = fallback.id }
             }
         }
-        .onDisappear {
-            saveCurrentDraft()
-            store.closeSession(session.sessionId)
-            projectStore.statusMonitor.clearViewingSession(workspaceId: workspace.id, sessionId: session.sessionId)
-        }
+        .onDisappear { saveCurrentDraft() }
     }
 
     // MARK: - Find in Conversation
@@ -587,28 +601,6 @@ struct ChatView: View {
         return "Agent working, \(minutes) minute\(minutes == 1 ? "" : "s")"
     }
 
-    // MARK: - Setup
-
-    private func setup() async {
-        guard !Task.isCancelled else { return }
-        let selectedSessionId = session.sessionId
-        let monitor = projectStore.statusMonitor
-        monitor.setViewingWorkspace(workspace.id, sessionId: selectedSessionId)
-        let switching = store.sessionId != selectedSessionId
-        store.openSession(selectedSessionId) { [weak store, api, workspace] sessionId in
-            Task { @MainActor [weak store] in
-                guard let store, store.isChatVisible else { return }
-                await store.loadHistoryIfNeeded(for: sessionId) { since in
-                    try await api.fetchMessages(workspaceId: workspace.id, sessionId: sessionId, since: since)
-                }
-            }
-        }
-        restoreDraft(for: selectedSessionId)
-        if switching || monitor.isStreaming(workspaceId: workspace.id, sessionId: selectedSessionId) {
-            _ = await store.send?(.switchSession(sessionId: selectedSessionId))
-        }
-    }
-
     // MARK: - Composer Autocomplete
 
     private var supportsCompletions: Bool {
@@ -656,7 +648,7 @@ struct ChatView: View {
         completionFiles = []
         preparedFileCandidates = []
         Task {
-            guard let files = try? await api.fetchFileCompletions(workspaceId: workspace.id) else {
+            guard let files = try? await projectStore.api.fetchFileCompletions(workspaceId: workspace.id) else {
                 completionFiles = nil
                 preparedFileCandidates = nil
                 return
@@ -675,7 +667,7 @@ struct ChatView: View {
         completionItems = []
         completionItemsProvider = provider
         Task {
-            guard let items = try? await api.fetchCompletions(workspaceId: workspace.id, provider: provider) else {
+            guard let items = try? await projectStore.api.fetchCompletions(workspaceId: workspace.id, provider: provider) else {
                 if completionItemsProvider == provider { completionItems = nil }
                 return
             }

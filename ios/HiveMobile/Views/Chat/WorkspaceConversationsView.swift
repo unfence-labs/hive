@@ -13,8 +13,6 @@ struct WorkspaceConversationsView: View {
     @State private var isPerformingScriptAction = false
     @State private var scriptErrorMessage: String?
 
-    private let api = APIClient()
-
     var body: some View {
         ConversationsSection(
             workspace: workspace,
@@ -88,7 +86,7 @@ struct WorkspaceConversationsView: View {
 
     private func loadScripts() async {
         do {
-            scriptsResponse = try await api.fetchWorkspaceScripts(workspaceId: workspace.id)
+            scriptsResponse = try await projectStore.api.fetchWorkspaceScripts(workspaceId: workspace.id)
             scriptsLoadFailed = false
         } catch is CancellationError {
             // View disappeared.
@@ -108,9 +106,9 @@ struct WorkspaceConversationsView: View {
             do {
                 switch action.kind {
                 case .start:
-                    try await api.startWorkspaceScript(workspaceId: workspace.id, scriptId: action.scriptId)
+                    try await projectStore.api.startWorkspaceScript(workspaceId: workspace.id, scriptId: action.scriptId)
                 case .stop:
-                    try await api.stopWorkspaceScript(workspaceId: workspace.id, scriptId: action.scriptId)
+                    try await projectStore.api.stopWorkspaceScript(workspaceId: workspace.id, scriptId: action.scriptId)
                 case .restart:
                     try await restartSetup(action)
                 }
@@ -129,11 +127,11 @@ struct WorkspaceConversationsView: View {
 
     private func restartSetup(_ action: ScriptDashboardAction) async throws {
         do {
-            try await api.stopWorkspaceScript(workspaceId: workspace.id, scriptId: action.scriptId)
+            try await projectStore.api.stopWorkspaceScript(workspaceId: workspace.id, scriptId: action.scriptId)
         } catch APIError.httpError(let statusCode, _) where statusCode == 409 {
             // Nothing was running; starting setup still gives the expected restart action.
         }
 
-        try await api.startWorkspaceScript(workspaceId: workspace.id, scriptId: action.scriptId)
+        try await projectStore.api.startWorkspaceScript(workspaceId: workspace.id, scriptId: action.scriptId)
     }
 }

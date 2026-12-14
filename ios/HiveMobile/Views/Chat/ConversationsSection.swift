@@ -41,7 +41,6 @@ struct ConversationsSection<Header: View>: View {
     @State private var actionErrorMessage: String?
     @State private var sessionToDelete: SessionMetadata?
 
-    private let api = APIClient()
     private var focusedSessionId: String? {
         store.sessionId ?? workspace.activeSessionId
     }
@@ -203,7 +202,7 @@ struct ConversationsSection<Header: View>: View {
     private func refreshContent() async {
         do {
             try await store.refreshSessions {
-                try await api.fetchSessions(workspaceId: workspace.id)
+                try await projectStore.api.fetchSessions(workspaceId: workspace.id)
             }
             errorMessage = nil
         } catch {
@@ -221,8 +220,8 @@ struct ConversationsSection<Header: View>: View {
             defer { isCreatingSession = false }
 
             do {
-                let session = try await api.createSession(workspaceId: workspace.id)
-                store.addSession(session)
+                let session = try await projectStore.api.createSession(workspaceId: workspace.id)
+                store.addCreatedSession(session)
                 errorMessage = nil
                 navigationPath.append(session)
             } catch is CancellationError {
@@ -241,7 +240,7 @@ struct ConversationsSection<Header: View>: View {
                 session,
                 focusedSessionId: deletedFocusedSessionId
             ) { sessionId in
-                try await api.deleteSession(workspaceId: workspace.id, sessionId: sessionId)
+                try await projectStore.api.deleteSession(workspaceId: workspace.id, sessionId: sessionId)
                 ChatDraftStore.shared.remove(workspaceId: workspace.id, sessionId: sessionId)
             }
             actionErrorMessage = outcome.errorMessage

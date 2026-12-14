@@ -34,7 +34,9 @@ final class ProjectStore {
 
     let statusMonitor: HubStatusMonitor
 
-    private let api: APIClient
+    /// Reused by conversation screens so constructing a destination never reads
+    /// the Keychain. HiveApp replaces this store when the server changes.
+    let api: APIClient
     private let fetchProjectsClosure: @MainActor () async throws -> [Project]
     private let fetchPreferencesClosure: @MainActor () async throws -> UiPreferencesPayload
     private let archiveWorkspaceClosure: @MainActor (String) async throws -> Void

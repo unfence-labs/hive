@@ -872,6 +872,31 @@ struct ConversationStoreSessionTests {
     }
 
     @Test @MainActor
+    func firstOpenLoadsHistoryButCreatedSessionCanComposeImmediately() async throws {
+        let store = ConversationStore()
+        let existing = makeSession(id: "existing", title: "Existing")
+        try await store.refreshSessions { [existing] }
+
+        store.openSession(existing.sessionId) { _ in }
+        #expect(store.isLoadingHistory(for: existing.sessionId))
+        await store.loadHistoryIfNeeded(for: existing.sessionId) { _ in
+            #expect(store.isLoadingHistory(for: existing.sessionId))
+            return []
+        }
+        #expect(!store.isLoadingHistory(for: existing.sessionId))
+        store.closeSession(existing.sessionId)
+
+        let created = makeSession(id: "created", title: nil)
+        store.addCreatedSession(created)
+        store.openSession(created.sessionId) { _ in }
+        #expect(!store.isLoadingHistory(for: created.sessionId))
+        await store.loadHistoryIfNeeded(for: created.sessionId) { _ in
+            Issue.record("A newly created conversation should not need a second request")
+            return []
+        }
+    }
+
+    @Test @MainActor
     func sessionListRetainsCachedRowsDuringRefreshAndOnFailure() async throws {
         let store = ConversationStore()
         let chat = makeSession(id: "chat", title: "Chat")
@@ -894,7 +919,7 @@ struct ConversationStoreSessionTests {
         let store = ConversationStore()
         let chat = makeSession(id: "chat", title: "Chat")
         try await store.refreshSessions {
-            store.addSession(chat)
+            store.addCreatedSession(chat)
             return []
         }
         #expect(store.sessions == [chat])
@@ -910,8 +935,8 @@ struct ConversationStoreSessionTests {
         let store = ConversationStore()
         let target = makeSession(id: "session-1", title: "Fix login bug")
         let other = makeSession(id: "session-2", title: "Ship release")
-        store.addSession(other)
-        store.addSession(target)
+        store.addCreatedSession(other)
+        store.addCreatedSession(target)
 
         let outcome = await store.deleteSession(
             target,
@@ -989,8 +1014,8 @@ struct ConversationStoreSessionTests {
         ], for: "session-1")
         let target = makeSession(id: "session-1", title: "Fix login bug")
         let other = makeSession(id: "session-2", title: "Ship release")
-        store.addSession(other)
-        store.addSession(target)
+        store.addCreatedSession(other)
+        store.addCreatedSession(target)
 
         let outcome = await store.deleteSession(
             target,

@@ -23,8 +23,6 @@ struct BrainConversationsView: View {
     @State private var saveErrorMessage: String?
     @State private var savedResetTask: Task<Void, Never>?
 
-    private let api = APIClient()
-
     private var brainWorkspace: Workspace {
         makeBrainWorkspace(from: brainState)
     }
@@ -157,7 +155,7 @@ struct BrainConversationsView: View {
 
     private func loadState() async {
         do {
-            brainState = try await api.fetchBrain()
+            brainState = try await projectStore.api.fetchBrain()
             stateLoadFailed = false
         } catch is CancellationError {
             // View disappeared.
@@ -172,7 +170,7 @@ struct BrainConversationsView: View {
         if !hasLoadedStatusOnce { diffLoading = true }
 
         do {
-            brainStatus = try await api.fetchBrainStatus()
+            brainStatus = try await projectStore.api.fetchBrainStatus()
             statusError = false
         } catch is CancellationError {
             return
@@ -182,7 +180,7 @@ struct BrainConversationsView: View {
         statusLoading = false
 
         do {
-            brainDiff = try await api.fetchBrainDiff()
+            brainDiff = try await projectStore.api.fetchBrainDiff()
             diffError = false
         } catch is CancellationError {
             return
@@ -198,7 +196,7 @@ struct BrainConversationsView: View {
         saveIndicator = .saving
         saveErrorMessage = nil
         do {
-            let result = try await api.saveBrain(message: nil)
+            let result = try await projectStore.api.saveBrain(message: nil)
             // A push can fail with committed:false too (e.g. pushing pre-existing
             // local commits when there is nothing new to commit), so the error
             // flag — not just committed && !pushed — must drive the failure state.

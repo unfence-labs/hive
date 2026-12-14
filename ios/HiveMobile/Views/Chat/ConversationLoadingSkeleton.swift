@@ -8,7 +8,7 @@ struct ConversationLoadingSkeleton: View {
         let trailing: Bool
     }
 
-    private let placeholders: [Placeholder] = [
+    private static let placeholders: [Placeholder] = [
         Placeholder(fraction: 0.52, height: 40, trailing: true),
         Placeholder(fraction: 0.86, height: 104, trailing: false),
         Placeholder(fraction: 0.38, height: 30, trailing: true),
@@ -19,7 +19,7 @@ struct ConversationLoadingSkeleton: View {
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing: HiveSpacing.lg) {
-                ForEach(placeholders) { placeholder in
+                ForEach(Self.placeholders) { placeholder in
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(WhisperColor.surfaceSubtle)
                         .frame(width: geometry.size.width * placeholder.fraction, height: placeholder.height)
@@ -30,7 +30,10 @@ struct ConversationLoadingSkeleton: View {
             }
             .padding(.top, HiveSpacing.lg)
         }
+        .clipped()
         .padding(.horizontal, HiveSpacing.lg)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading conversation")
     }
 }
 

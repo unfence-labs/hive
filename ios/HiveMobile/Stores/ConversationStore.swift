@@ -842,9 +842,14 @@ final class ConversationStore {
         sessions = result.filter { $0.kind != "terminal" }
     }
 
-    func addSession(_ session: SessionMetadata) {
+    /// Only a successful create confirms an empty conversation. A row in the
+    /// session list can already have messages even with zero assistant replies.
+    func addCreatedSession(_ session: SessionMetadata) {
         sessionsRevision += 1
         sessions = [session] + (sessions ?? []).filter { $0.sessionId != session.sessionId }
+        if cachedMessages(for: session.sessionId) == nil {
+            applyFetchedHistory([], for: session.sessionId)
+        }
     }
 
     /// Delete one session via the injected `delete` call (REST in the app, a
