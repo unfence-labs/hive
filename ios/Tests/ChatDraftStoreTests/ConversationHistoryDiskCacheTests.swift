@@ -53,7 +53,7 @@ struct ConversationHistoryDiskCacheTests {
 
     @Test
     func roundTripsServerHistory() async throws {
-        let cache = ConversationHistoryDiskCache(root: temporaryRoot(), serverKey: "host-3000")
+        let cache = ConversationHistoryDiskCache(root: temporaryRoot(), scope: "host-3000")
         let history = try serverHistory()
 
         cache.save(history, workspaceId: "ws-1", sessionId: "session-1")
@@ -64,7 +64,7 @@ struct ConversationHistoryDiskCacheTests {
 
     @Test
     func missingSnapshotLoadsNil() async {
-        let cache = ConversationHistoryDiskCache(root: temporaryRoot(), serverKey: "host-3000")
+        let cache = ConversationHistoryDiskCache(root: temporaryRoot(), scope: "host-3000")
 
         #expect(await cache.load(workspaceId: "ws-1", sessionId: "session-1") == nil)
     }
@@ -72,7 +72,7 @@ struct ConversationHistoryDiskCacheTests {
     @Test
     func unreadableSnapshotIsDropped() async throws {
         let root = temporaryRoot()
-        let cache = ConversationHistoryDiskCache(root: root, serverKey: "host-3000")
+        let cache = ConversationHistoryDiskCache(root: root, scope: "host-3000")
         cache.save([message("m1")], workspaceId: "ws-1", sessionId: "session-1")
         _ = await cache.load(workspaceId: "ws-1", sessionId: "session-1")
         let file = root.appendingPathComponent("host-3000/ws-1/session-1.json")
@@ -84,7 +84,7 @@ struct ConversationHistoryDiskCacheTests {
 
     @Test
     func removesSessionsAndWorkspaces() async {
-        let cache = ConversationHistoryDiskCache(root: temporaryRoot(), serverKey: "host-3000")
+        let cache = ConversationHistoryDiskCache(root: temporaryRoot(), scope: "host-3000")
         cache.save([message("m1")], workspaceId: "ws-1", sessionId: "s1")
         cache.save([message("m2")], workspaceId: "ws-1", sessionId: "s2")
         cache.save([message("m3")], workspaceId: "ws-2", sessionId: "s3")
@@ -101,7 +101,7 @@ struct ConversationHistoryDiskCacheTests {
     func trimsLeastRecentlyUsedSnapshotsOverBudget() async throws {
         let root = temporaryRoot()
         let payload = String(repeating: "x", count: 4_000)
-        let probe = ConversationHistoryDiskCache(root: root, serverKey: "probe")
+        let probe = ConversationHistoryDiskCache(root: root, scope: "probe")
         probe.save([message("m", content: payload)], workspaceId: "ws", sessionId: "s")
         _ = await probe.load(workspaceId: "ws", sessionId: "s")
         let fileSize = try #require(
@@ -110,7 +110,7 @@ struct ConversationHistoryDiskCacheTests {
             )[.size] as? Int
         )
         // Room for exactly two snapshots.
-        let cache = ConversationHistoryDiskCache(root: root, serverKey: "host-3000", maxBytes: fileSize * 2)
+        let cache = ConversationHistoryDiskCache(root: root, scope: "host-3000", maxBytes: fileSize * 2)
 
         cache.save([message("a", content: payload)], workspaceId: "ws", sessionId: "a")
         try await Task.sleep(for: .milliseconds(20))
@@ -126,13 +126,22 @@ struct ConversationHistoryDiskCacheTests {
     }
 
     @Test
-    func deletesOtherServersSnapshots() async {
+    func emptyHistoryIsNotSaved() async {
+        let cache = ConversationHistoryDiskCache(root: temporaryRoot(), scope: "host-3000")
+
+        cache.save([], workspaceId: "ws-1", sessionId: "session-1")
+
+        #expect(await cache.load(workspaceId: "ws-1", sessionId: "session-1") == nil)
+    }
+
+    @Test
+    func deletesOtherScopes() async {
         let root = temporaryRoot()
-        let previous = ConversationHistoryDiskCache(root: root, serverKey: "old-3000")
+        let previous = ConversationHistoryDiskCache(root: root, scope: "old-3000")
         previous.save([message("m1")], workspaceId: "ws-1", sessionId: "s1")
         _ = await previous.load(workspaceId: "ws-1", sessionId: "s1")
 
-        let current = ConversationHistoryDiskCache(root: root, serverKey: "new-3000")
+        let current = ConversationHistoryDiskCache(root: root, scope: "new-3000")
         _ = await current.load(workspaceId: "ws-1", sessionId: "s1")
 
         #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("old-3000").path))
@@ -141,12 +150,16 @@ struct ConversationHistoryDiskCacheTests {
     @Test
     func idsNeverEscapeTheCacheDirectory() async {
         let root = temporaryRoot()
-        let cache = ConversationHistoryDiskCache(root: root, serverKey: "host-3000")
+        let cache = ConversationHistoryDiskCache(root: root, scope: "host-3000")
 
         cache.save([message("m1")], workspaceId: "..", sessionId: "../../escape")
 
         #expect(await cache.load(workspaceId: "..", sessionId: "../../escape")?.map(\.id) == ["m1"])
-        #expect(!FileManager.default.fileExists(atPath: root.deletingLastPathComponent()
-            .appendingPathComponent("escape.json").path))
+        let scopeDirectory = root.appendingPathComponent("host-3000").standardizedFileURL.path
+        let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?
+            .compactMap { ($0 as? URL)?.standardizedFileURL }
+            .filter { $0.pathExtension == "json" } ?? []
+        #expect(files.count == 1)
+        #expect(files.allSatisfy { $0.path.hasPrefix(scopeDirectory + "/") })
     }
 }

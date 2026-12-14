@@ -3,38 +3,45 @@ import Foundation
 /// On-disk snapshot of each session's last server-confirmed history, so a
 /// conversation opens instantly even after the app was terminated; the REST
 /// `since` fetch then only downloads what changed. Lives in Caches (purgeable,
-/// excluded from backups) and is scoped to one server: snapshots of other
-/// servers are deleted when the cache is created.
+/// excluded from backups).
+///
+/// Scoped to one server and one app build: everything else under the root is
+/// deleted when the cache is created. A snapshot stays the `since` base for as
+/// long as it lives, so one written by an older build must not outlive it
+/// (it would decode with newer fields missing).
 ///
 /// All file work runs on one serial queue, so writes land in call order and a
 /// load always sees the writes issued before it.
 final class ConversationHistoryDiskCache: Sendable {
     private let directory: URL
     private let maxBytes: Int
-    private let queue = DispatchQueue(label: "hive.conversation-history-cache", qos: .utility)
+    // A conversation open waits on `load`, so the queue runs at user priority.
+    private let queue = DispatchQueue(label: "hive.conversation-history-cache", qos: .userInitiated)
 
     convenience init(connection: ServerConnection) {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
         self.init(
-            root: caches.appendingPathComponent("ConversationHistory/v1", isDirectory: true),
-            serverKey: "\(connection.host)-\(connection.port)"
+            root: caches.appendingPathComponent("ConversationHistory", isDirectory: true),
+            scope: "\(build)-\(connection.host)-\(connection.port)"
         )
     }
 
-    init(root: URL, serverKey: String, maxBytes: Int = 150 * 1024 * 1024) {
-        let directory = root.appendingPathComponent(Self.pathComponent(serverKey), isDirectory: true)
+    init(root: URL, scope: String, maxBytes: Int = 150 * 1024 * 1024) {
+        let directory = root.appendingPathComponent(Self.pathComponent(scope), isDirectory: true)
         self.directory = directory
         self.maxBytes = maxBytes
         queue.async {
             let fileManager = FileManager.default
-            let servers = (try? fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-            for server in servers where server.lastPathComponent != directory.lastPathComponent {
-                try? fileManager.removeItem(at: server)
+            let scopes = (try? fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+            for scope in scopes where scope.lastPathComponent != directory.lastPathComponent {
+                try? fileManager.removeItem(at: scope)
             }
         }
     }
 
     func save(_ messages: [ChatMessage], workspaceId: String, sessionId: String) {
+        guard !messages.isEmpty else { return }
         let url = fileURL(workspaceId: workspaceId, sessionId: sessionId)
         queue.async { [self] in
             guard let data = try? JSONEncoder().encode(messages) else { return }

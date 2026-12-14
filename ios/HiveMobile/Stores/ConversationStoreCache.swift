@@ -18,8 +18,9 @@ final class ConversationStoreCache {
     /// Called when a new store is created, so HubStatusMonitor can wire the send closure.
     var onStoreCreated: ((String, ConversationStore) -> Void)?
 
-    /// On-disk history snapshots for the current server (nil in tests and previews).
-    @ObservationIgnored private let historyCache: ConversationHistoryDiskCache?
+    /// On-disk history snapshots for the current server; nil when history is
+    /// not persisted.
+    private let historyCache: ConversationHistoryDiskCache?
 
     init(historyCache: ConversationHistoryDiskCache? = nil) {
         self.historyCache = historyCache
@@ -40,9 +41,7 @@ final class ConversationStoreCache {
     /// Returns the cached store or creates a new one.
     func getOrCreate(_ workspaceId: String) -> ConversationStore {
         if let store = stores[workspaceId] { return store }
-        let store = ConversationStore(
-            persistence: historyCache.map { .init(cache: $0, workspaceId: workspaceId) }
-        )
+        let store = ConversationStore(workspaceId: workspaceId, historyCache: historyCache)
         stores[workspaceId] = store
         onStoreCreated?(workspaceId, store)
         return store

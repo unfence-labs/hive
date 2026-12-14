@@ -7,7 +7,6 @@ struct WorkspaceConversationsView: View {
 
     @Environment(ProjectStore.self) private var projectStore
 
-    @State private var scriptsResponse: WorkspaceScriptsResponse?
     @State private var scriptsLoadFailed = false
     @State private var pendingScriptAction: ScriptDashboardAction?
     @State private var isPerformingScriptAction = false
@@ -26,7 +25,7 @@ struct WorkspaceConversationsView: View {
                 workspace: workspace,
                 branchInfo: projectStore.statusMonitor.branchInfo(for: workspace.id),
                 diffStats: projectStore.statusMonitor.diffStats(for: workspace.id),
-                scriptsResponse: scriptsResponse,
+                scriptsResponse: store.scripts,
                 liveScriptStatus: projectStore.statusMonitor.scriptStatus(for: workspace.id),
                 prStatus: projectStore.statusMonitor.prStatus(for: workspace.id),
                 isStreaming: projectStore.statusMonitor.isStreaming(workspace.id),
@@ -88,7 +87,7 @@ struct WorkspaceConversationsView: View {
 
     private func loadScripts() async {
         do {
-            scriptsResponse = try await api.fetchWorkspaceScripts(workspaceId: workspace.id)
+            store.scripts = try await api.fetchWorkspaceScripts(workspaceId: workspace.id)
             scriptsLoadFailed = false
         } catch is CancellationError {
             // View disappeared.

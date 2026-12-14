@@ -88,27 +88,17 @@ final class ConversationStore {
     /// Provider locked for this session (pushed via WS status events).
     var lockedProvider: String?
 
-    /// Where finalized history is persisted so a conversation opens instantly
-    /// after an app relaunch (nil in tests and previews).
-    struct HistoryPersistence {
-        let cache: ConversationHistoryDiskCache
-        let workspaceId: String
-
-        func save(_ messages: [ChatMessage], sessionId: String) {
-            cache.save(messages, workspaceId: workspaceId, sessionId: sessionId)
-        }
-
-        func load(sessionId: String) async -> [ChatMessage]? {
-            await cache.load(workspaceId: workspaceId, sessionId: sessionId)
-        }
-
-        func remove(sessionId: String) {
-            cache.remove(workspaceId: workspaceId, sessionId: sessionId)
-        }
-    }
+    /// Last loaded conversation list and scripts of the workspace screen, kept
+    /// here (not in view state) so returning to it shows them instantly while
+    /// they refresh. Nil until the first load.
+    var sessionList: [SessionMetadata]?
+    var scripts: WorkspaceScriptsResponse?
 
     private let streamFlushInterval: TimeInterval?
-    @ObservationIgnored private let persistence: HistoryPersistence?
+    private let workspaceId: String
+    /// Persists finalized history so a conversation opens instantly after an
+    /// app relaunch; nil when history is not persisted.
+    private let historyCache: ConversationHistoryDiskCache?
     @ObservationIgnored private var pendingTimelineTextBySession: [String: [String: String]] = [:]
     @ObservationIgnored private var pendingTextBySession: [String: String] = [:]
     // Latest parsed thoughts per reasoning block, coalesced while buffered so a
@@ -117,9 +107,14 @@ final class ConversationStore {
     @ObservationIgnored private var flushTask: Task<Void, Never>?
 
     /// `nil` disables the scheduled auto-flush (tests flush manually).
-    init(streamFlushInterval: TimeInterval? = 0.05, persistence: HistoryPersistence? = nil) {
+    init(
+        streamFlushInterval: TimeInterval? = 0.05,
+        workspaceId: String = "",
+        historyCache: ConversationHistoryDiskCache? = nil
+    ) {
         self.streamFlushInterval = streamFlushInterval
-        self.persistence = persistence
+        self.workspaceId = workspaceId
+        self.historyCache = historyCache
     }
 
     // MARK: - Computed
@@ -527,35 +522,35 @@ final class ConversationStore {
     }
 
     /// Cached finalized messages for a session, if any have been fetched before.
-    /// Used by ChatView to render instantly on switch-back while the authoritative
-    /// REST refetch runs in the background.
     func cachedMessages(for sessionId: String) -> [ChatMessage]? {
         messagesBySession[sessionId]
     }
 
     /// Display the focused session's last known history without a network
-    /// round trip: what is already in memory, else the on-disk snapshot.
-    /// Returns whether the session has messages on screen.
+    /// round trip. `messages` already mirrors the in-memory cache (see
+    /// `prepareSessionSwitch`), so only an empty transcript reads the on-disk
+    /// snapshot. Returns whether the session has messages on screen.
     ///
     /// A disk snapshot becomes the `since` base, so the next fetch only pulls
     /// what changed. It never derives pending questions: the snapshot may be
     /// stale, and the fetch that follows reconciles them.
     func restoreCachedHistory(for sessionId: String) async -> Bool {
         guard self.sessionId == sessionId else { return false }
-        if messages.isEmpty, let cached = messagesBySession[sessionId] {
-            messages = cached
-        }
         if !messages.isEmpty { return true }
-        guard let snapshot = await persistence?.load(sessionId: sessionId), !snapshot.isEmpty
-        else { return false }
-        // A fetch may have landed while the disk was read; it wins.
-        guard serverHistory[sessionId] == nil else {
-            return self.sessionId == sessionId && !messages.isEmpty
-        }
+        guard let snapshot = await historyCache?.load(workspaceId: workspaceId, sessionId: sessionId),
+              !snapshot.isEmpty,
+              // A fetch that landed while the disk was read wins.
+              serverHistory[sessionId] == nil
+        else { return self.sessionId == sessionId && !messages.isEmpty }
         serverHistory[sessionId] = snapshot
-        cacheMessages(snapshot, for: sessionId)
-        guard self.sessionId == sessionId else { return false }
-        if messages.isEmpty { messages = snapshot }
+        guard self.sessionId == sessionId else {
+            cacheMessages(snapshot, for: sessionId)
+            return false
+        }
+        // Live messages that arrived during the disk read go after the snapshot.
+        let snapshotIds = Set(snapshot.map(\.id))
+        messages = snapshot + messages.filter { !snapshotIds.contains($0.id) }
+        cacheMessages(messages, for: sessionId)
         return true
     }
 
@@ -567,11 +562,16 @@ final class ConversationStore {
     /// History contains only finalized turns. Streaming content lives in
     /// `sessionStreams` and is rendered as a separate in-progress bubble.
     func applyFetchedHistory(_ msgs: [ChatMessage], for sessionId: String) {
-        let previouslyKnownIds = Set((serverHistory[sessionId] ?? []).map(\.id))
+        let previous = serverHistory[sessionId]
+        let previouslyKnownIds = Set((previous ?? []).map(\.id))
         serverHistory[sessionId] = msgs
         cacheMessages(msgs, for: sessionId)
         lastHistoryFetchAt[sessionId] = Date()
-        persistence?.save(msgs, sessionId: sessionId)
+        // History is append-only, so the same count and last id mean nothing
+        // changed (e.g. an empty `since` tail): skip rewriting the snapshot.
+        if previous?.count != msgs.count || previous?.last?.id != msgs.last?.id {
+            historyCache?.save(msgs, workspaceId: workspaceId, sessionId: sessionId)
+        }
 
         guard sessionId == self.sessionId else { return }
 
@@ -827,7 +827,7 @@ final class ConversationStore {
         historyLoadFailedSessionIds.remove(removedSessionId)
         messagesBySession.removeValue(forKey: removedSessionId)
         serverHistory.removeValue(forKey: removedSessionId)
-        persistence?.remove(sessionId: removedSessionId)
+        historyCache?.remove(workspaceId: workspaceId, sessionId: removedSessionId)
         lastHistoryFetchAt.removeValue(forKey: removedSessionId)
         cacheOrder.removeAll { $0 == removedSessionId }
 

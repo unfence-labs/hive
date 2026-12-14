@@ -373,29 +373,13 @@ struct ChatView: View {
                 findModel.update(messages: findableMessages, query: findModel.query)
             }
         }
-        .task(id: isLoading) {
-            guard isLoading else {
-                showSkeleton = false
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(300))
-            if !Task.isCancelled {
-                showSkeleton = true
-            }
-        }
-        .task(id: isSyncing) {
-            // Same grace delay as the skeleton: a fast sync never flashes it.
-            guard isSyncing else {
-                showSyncing = false
-                return
-            }
-            try? await Task.sleep(for: .milliseconds(300))
-            if !Task.isCancelled {
-                showSyncing = true
-            }
-        }
+        .task(id: isLoading) { await raiseAfterGraceDelay(isLoading, $showSkeleton) }
+        .task(id: isSyncing) { await raiseAfterGraceDelay(isSyncing, $showSyncing) }
         .onChange(of: projectStore.statusMonitor.connectionState) { _, state in
-            guard state == .connected, store.historyLoadFailed(for: session.sessionId) else { return }
+            // A chat lower in the navigation stack must not refocus the store.
+            guard state == .connected,
+                  store.sessionId == session.sessionId,
+                  store.historyLoadFailed(for: session.sessionId) else { return }
             Task { await loadMessages() }
         }
         .onChange(of: modelCatalog.isLoaded) {
@@ -653,6 +637,19 @@ struct ChatView: View {
         }
 
         await loadMessages()
+    }
+
+    /// Raises `indicator` only once `active` has stayed true for 300 ms, so a
+    /// quick load never flashes it; lowers it immediately.
+    private func raiseAfterGraceDelay(_ active: Bool, _ indicator: Binding<Bool>) async {
+        guard active else {
+            indicator.wrappedValue = false
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        if !Task.isCancelled {
+            indicator.wrappedValue = true
+        }
     }
 
     private func loadMessages() async {
@@ -1137,16 +1134,7 @@ private struct PendingQuestionChip: View {
                     .font(.caption2.weight(.semibold))
             }
             .foregroundStyle(accent)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(accent.opacity(0.12))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(accent.opacity(0.3), lineWidth: 0.5)
-                    )
-            )
+            .composerNoticeCard(tint: accent)
         }
         .buttonStyle(.plain)
         .accessibilityHint("Reopens the agent's question.")
@@ -1187,16 +1175,7 @@ private struct FailedSendRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Discard failed send")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(WhisperColor.danger.opacity(0.12))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(WhisperColor.danger.opacity(0.3), lineWidth: 0.5)
-                )
-        )
+        .composerNoticeCard(tint: WhisperColor.danger)
     }
 }
 
@@ -1219,17 +1198,9 @@ private struct HistorySyncFailedRow: View {
                     .font(.caption.weight(.semibold))
             }
             .foregroundStyle(WhisperColor.warningForeground)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(minHeight: 44)
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(WhisperColor.warningMuted)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(WhisperColor.warningBorder, lineWidth: 0.5)
-                    )
-            )
+            // With the card's 10 pt vertical padding: a 44 pt tap target.
+            .frame(minHeight: 24)
+            .composerNoticeCard(tint: WhisperColor.warning)
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
@@ -1273,5 +1244,20 @@ private extension View {
             .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: HiveSpacing.sm, trailing: 0))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
+    }
+
+    /// Tinted card shared by the notices stacked above the composer.
+    func composerNoticeCard(tint: Color) -> some View {
+        self
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(tint.opacity(0.12))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(tint.opacity(0.3), lineWidth: 0.5)
+                    )
+            )
     }
 }

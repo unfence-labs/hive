@@ -6,7 +6,7 @@ struct ConversationStorePersistenceTests {
     private let cache = ConversationHistoryDiskCache(
         root: FileManager.default.temporaryDirectory
             .appendingPathComponent("store-history-\(UUID().uuidString)", isDirectory: true),
-        serverKey: "host-3000"
+        scope: "host-3000"
     )
 
     private func message(_ id: String, role: MessageRole = .user, toolCalls: [ToolCall]? = nil) -> ChatMessage {
@@ -19,7 +19,7 @@ struct ConversationStorePersistenceTests {
 
     @MainActor
     private func makeStore() -> ConversationStore {
-        ConversationStore(streamFlushInterval: nil, persistence: .init(cache: cache, workspaceId: "ws-1"))
+        ConversationStore(streamFlushInterval: nil, workspaceId: "ws-1", historyCache: cache)
     }
 
     /// A store for a fresh app launch, with `history` saved by a previous one.
@@ -50,6 +50,20 @@ struct ConversationStorePersistenceTests {
         #expect(seenSince == ["m2"])
         #expect(store.messages.map(\.id) == ["m1", "m2", "m3"])
         #expect(await cache.load(workspaceId: "ws-1", sessionId: "session-1")?.map(\.id) == ["m1", "m2", "m3"])
+    }
+
+    @Test @MainActor
+    func emptyDeltaDoesNotRewriteTheSnapshot() async {
+        let store = relaunchedStore(savedHistory: [message("m1")])
+        _ = await store.restoreCachedHistory(for: "session-1")
+        // Removing the file makes any rewrite observable.
+        cache.remove(workspaceId: "ws-1", sessionId: "session-1")
+
+        await store.loadHistoryIfNeeded(for: "session-1") { _ in [] }
+        #expect(await cache.load(workspaceId: "ws-1", sessionId: "session-1") == nil)
+
+        await store.loadHistoryIfNeeded(for: "session-1", freshnessWindow: 0) { _ in [self.message("m2")] }
+        #expect(await cache.load(workspaceId: "ws-1", sessionId: "session-1")?.map(\.id) == ["m1", "m2"])
     }
 
     @Test @MainActor
