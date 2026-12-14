@@ -1,48 +1,47 @@
 import Foundation
 
-/// The tail of a conversation the chat transcript renders, so opening or
+/// The part of a conversation the chat transcript renders, so opening or
 /// re-rendering a long conversation costs one page of rows instead of the
 /// whole history. Older pages load from the top on demand.
 ///
-/// The window counts messages from the end and grows by whatever is appended,
-/// so a new message never pushes a rendered one out of the top while the user
-/// reads it. A prepend (a restored snapshot) or a replaced transcript (a
-/// session switch) appends nothing: it stays behind the earlier-messages row.
+/// Until it is pinned, the window follows the last page, so a large delta
+/// behind a stale snapshot still opens on one page. Once pinned (the user
+/// touched the transcript, loaded earlier messages or revealed a find match),
+/// it starts at a fixed message: rendered rows stay rendered whatever arrives,
+/// including history filled in above a live message.
 struct TranscriptWindow: Equatable {
     static let pageSize = 50
 
-    private(set) var tailCount = TranscriptWindow.pageSize
+    /// First rendered message once pinned; nil follows the last page.
+    private(set) var startId: String?
+
+    /// A pinned start that left the transcript (session switch) falls back to
+    /// the last page.
+    func startIndex(in messages: [ChatMessage]) -> Int {
+        if let startId, let index = messages.lastIndex(where: { $0.id == startId }) {
+            return index
+        }
+        return max(0, messages.count - Self.pageSize)
+    }
 
     func rendered(_ messages: [ChatMessage]) -> ArraySlice<ChatMessage> {
-        messages.suffix(tailCount)
+        messages[startIndex(in: messages)...]
     }
 
-    func hiddenCount(of messages: [ChatMessage]) -> Int {
-        max(0, messages.count - tailCount)
+    /// Keep the rows rendered now, whatever arrives next.
+    mutating func pin(in messages: [ChatMessage]) {
+        guard !messages.isEmpty else { return }
+        startId = messages[startIndex(in: messages)].id
     }
 
-    mutating func loadEarlier() {
-        tailCount += Self.pageSize
+    mutating func loadEarlier(in messages: [ChatMessage]) {
+        guard !messages.isEmpty else { return }
+        startId = messages[max(0, startIndex(in: messages) - Self.pageSize)].id
     }
 
-    /// Extend the window down to `messages[index]`.
+    /// Extend the window up to `messages[index]`, or just pin it when that
+    /// message is already rendered.
     mutating func reveal(index: Int, in messages: [ChatMessage]) {
-        tailCount = max(tailCount, messages.count - index)
-    }
-
-    mutating func messagesChanged(from old: [ChatMessage], to new: [ChatMessage]) {
-        tailCount += Self.appendedCount(from: old, to: new)
-    }
-
-    /// Messages `new` adds after the newest of `old`'s last few messages that
-    /// it still contains (a refetch gives an optimistic send its server id, so
-    /// `old`'s very last message may be gone).
-    static func appendedCount(from old: [ChatMessage], to new: [ChatMessage]) -> Int {
-        for oldIndex in old.indices.reversed().prefix(8) {
-            let id = old[oldIndex].id
-            guard let newIndex = new.lastIndex(where: { $0.id == id }) else { continue }
-            return max(0, (new.count - newIndex) - (old.count - oldIndex))
-        }
-        return 0
+        startId = messages[min(index, startIndex(in: messages))].id
     }
 }

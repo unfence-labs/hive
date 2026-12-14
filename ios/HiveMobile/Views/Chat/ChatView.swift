@@ -203,7 +203,11 @@ struct ChatView: View {
                             TranscriptTouchProbe { touching in
                                 isTouchingTranscript = touching
                                 store.setStreamingUIHold(touching)
-                                if touching { transcriptScroller.cancelScroll() }
+                                if touching {
+                                    transcriptScroller.cancelScroll()
+                                    // The user is reading: keep these rows rendered whatever arrives.
+                                    transcriptWindow.pin(in: store.messages)
+                                }
                             } onCollectionView: { collectionView in
                                 transcriptScroller.collectionView = collectionView
                             }
@@ -331,8 +335,7 @@ struct ChatView: View {
                     findModel.update(messages: findableMessages, query: findQuery)
                 }
             }
-            .onChange(of: store.messages) { old, new in
-                transcriptWindow.messagesChanged(from: old, to: new)
+            .onChange(of: store.messages) {
                 if findOpen, !findModel.query.isEmpty {
                     findModel.update(messages: findableMessages, query: findModel.query)
                 }
@@ -405,7 +408,7 @@ struct ChatView: View {
     }
 
     private var hasEarlierMessages: Bool {
-        transcriptWindow.hiddenCount(of: store.messages) > 0
+        transcriptWindow.startIndex(in: store.messages) > 0
     }
 
     private var transcriptList: some View {
@@ -487,15 +490,17 @@ struct ChatView: View {
     /// collection view); SwiftUI's animated `scrollTo` stutters on rows whose
     /// heights are still estimated.
     private func scrollToFindMatch(_ match: ConversationFindMatch, proxy: ScrollViewProxy) {
-        // A match in a page not rendered yet: render down to it, then scroll
-        // once the List has the row.
-        if let index = store.messages.firstIndex(where: { $0.id == match.messageId }),
-           index < transcriptWindow.hiddenCount(of: store.messages) {
+        guard let index = store.messages.firstIndex(where: { $0.id == match.messageId }) else { return }
+        // The match must stay rendered while new messages arrive, so reveal
+        // pins the window even when it already renders the match.
+        let isRendered = index >= transcriptWindow.startIndex(in: store.messages)
+        transcriptWindow.reveal(index: index, in: store.messages)
+        if isRendered {
+            scrollToRenderedFindMatch(match, proxy: proxy)
+        } else {
+            // Scroll once the List has the row.
             pendingWindowScroll = .findMatch(match)
-            transcriptWindow.reveal(index: index, in: store.messages)
-            return
         }
-        scrollToRenderedFindMatch(match, proxy: proxy)
     }
 
     private func scrollToRenderedFindMatch(_ match: ConversationFindMatch, proxy: ScrollViewProxy) {
@@ -916,9 +921,13 @@ struct ChatView: View {
     /// on top stays in place (rows were inserted above it), or the bottom
     /// does when the whole transcript fit on screen.
     private func loadEarlierMessages() {
-        guard hasEarlierMessages, let topMessageId = renderedMessages.first?.id else { return }
-        pendingWindowScroll = isNearScrollBottom ? .bottom : .keepOnTop(topMessageId)
-        transcriptWindow.loadEarlier()
+        guard hasEarlierMessages else { return }
+        if isNearScrollBottom {
+            pendingWindowScroll = .bottom
+        } else if let topMessageId = renderedMessages.first?.id {
+            pendingWindowScroll = .keepOnTop(topMessageId)
+        }
+        transcriptWindow.loadEarlier(in: store.messages)
     }
 
     private func formatStreamingElapsed(at date: Date) -> String {

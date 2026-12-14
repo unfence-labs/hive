@@ -446,7 +446,25 @@ struct HubStatusMonitorTests {
     }
 
     @Test
-    func activityMarksWithinTheIntervalAreDropped() {
+    func midTurnActivityIsThrottledButTheTurnEndAlwaysLands() throws {
+        let (monitor, _, _) = makeMonitor()
+        monitor.didReceiveActivity(.toolUse(
+            sessionId: "s", id: "t", name: "Read", input: "{}", parentToolUseId: nil
+        ), for: "ws-1")
+        let first = try #require(monitor.lastActivityDate(for: "ws-1"))
+
+        monitor.didReceiveActivity(.toolResult(sessionId: "s", toolUseId: "t", output: "ok"), for: "ws-1")
+        #expect(monitor.lastActivityDate(for: "ws-1") == first)
+
+        monitor.didReceiveActivity(.done(
+            sessionId: "s", durationMs: nil, inputTokens: nil, outputTokens: nil,
+            contextUsedTokens: nil, contextWindowTokens: nil, pendingToolName: nil
+        ), for: "ws-1")
+        #expect(try #require(monitor.lastActivityDate(for: "ws-1")) > first)
+    }
+
+    @Test
+    func serverActivityTimestampsAreNeverThrottled() throws {
         let (monitor, _, _) = makeMonitor()
         func workspace(lastActivityAt: String) -> Workspace {
             Workspace(
@@ -463,12 +481,9 @@ struct HubStatusMonitorTests {
         }
 
         monitor.seedLastActivityDates(from: [workspace(lastActivityAt: "2026-01-01T00:00:00Z")])
-        let first = monitor.lastActivityDate(for: "ws-1")
+        let first = try #require(monitor.lastActivityDate(for: "ws-1"))
 
         monitor.seedLastActivityDates(from: [workspace(lastActivityAt: "2026-01-01T00:00:01Z")])
-        #expect(monitor.lastActivityDate(for: "ws-1") == first)
-
-        monitor.seedLastActivityDates(from: [workspace(lastActivityAt: "2026-01-01T00:00:05Z")])
-        #expect(monitor.lastActivityDate(for: "ws-1") == first.map { $0.addingTimeInterval(5) })
+        #expect(monitor.lastActivityDate(for: "ws-1") == first.addingTimeInterval(1))
     }
 }

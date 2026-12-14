@@ -17,90 +17,82 @@ struct TranscriptWindowTests {
         )
     }
 
-    private func messages(_ range: Range<Int>) -> [ChatMessage] {
+    private func messages(_ range: ClosedRange<Int>) -> [ChatMessage] {
         range.map { message("m\($0)") }
     }
 
     @Test
-    func rendersOnlyTheLastPage() {
-        let history = messages(0..<120)
+    func unpinnedWindowRendersTheLastPage() {
         let window = TranscriptWindow()
 
-        #expect(window.rendered(history).map(\.id) == history.suffix(TranscriptWindow.pageSize).map(\.id))
-        #expect(window.hiddenCount(of: history) == 120 - TranscriptWindow.pageSize)
-        #expect(window.hiddenCount(of: messages(0..<10)) == 0)
+        #expect(window.rendered(messages(1...120)).first?.id == "m71")
+        #expect(window.startIndex(in: messages(1...10)) == 0)
+        #expect(window.rendered([]).isEmpty)
     }
 
     @Test
-    func appendedMessagesKeepTheTopRowRendered() {
-        let old = messages(0..<120)
-        let new = old + [message("a1"), message("a2")]
+    func largeDeltaBehindAStaleSnapshotStaysOnePage() {
+        let window = TranscriptWindow()
+
+        #expect(window.rendered(messages(1...500)).count == TranscriptWindow.pageSize)
+    }
+
+    @Test
+    func pinnedWindowKeepsItsRowsWhenHistoryFillsAGapAboveALiveMessage() {
+        let beforeFetch = messages(1...120) + [message("m141")]
+        let afterFetch = messages(1...141)
         var window = TranscriptWindow()
-        let firstRendered = window.rendered(old).first?.id
+        window.pin(in: beforeFetch)
+        let firstRendered = window.rendered(beforeFetch).first?.id
 
-        window.messagesChanged(from: old, to: new)
-
-        #expect(window.rendered(new).first?.id == firstRendered)
-        #expect(window.rendered(new).last?.id == "a2")
+        #expect(window.rendered(afterFetch).first?.id == firstRendered)
+        #expect(window.rendered(afterFetch).last?.id == "m141")
     }
 
     @Test
-    func optimisticSendReplacedByServerIdCountsAsAppend() {
-        let old = messages(0..<120) + [message("optimistic")]
-        let new = messages(0..<120) + [message("server-user"), message("assistant")]
+    func pinnedStartMissingFromTheTranscriptFallsBackToTheLastPage() {
         var window = TranscriptWindow()
-        let firstRendered = window.rendered(old).first?.id
+        window.pin(in: messages(1...120))
+        let otherSession = (1...200).map { message("other\($0)") }
 
-        window.messagesChanged(from: old, to: new)
+        #expect(window.rendered(otherSession).first?.id == "other151")
 
-        #expect(window.rendered(new).first?.id == firstRendered)
+        window.pin(in: otherSession)
+        #expect(window.startId == "other151")
     }
 
     @Test
-    func restoredSnapshotBeforeLiveMessagesStaysHidden() {
-        let live = [message("live")]
-        let restored = messages(0..<300) + live
-        var window = TranscriptWindow()
-
-        window.messagesChanged(from: live, to: restored)
-
-        #expect(window.rendered(restored).count == TranscriptWindow.pageSize)
-        #expect(window.rendered(restored).last?.id == "live")
-    }
-
-    @Test
-    func firstLoadAndReplacedTranscriptStayOnePage() {
-        let history = messages(0..<300)
-        let otherSession = (0..<200).map { message("other\($0)") }
+    func loadEarlierAddsAPageAndStopsAtTheFirstMessage() {
+        let history = messages(1...120)
         var window = TranscriptWindow()
 
-        window.messagesChanged(from: [], to: history)
-        #expect(window.tailCount == TranscriptWindow.pageSize)
+        window.loadEarlier(in: history)
+        #expect(window.rendered(history).first?.id == "m21")
 
-        window.messagesChanged(from: history, to: otherSession)
-        #expect(window.tailCount == TranscriptWindow.pageSize)
+        window.loadEarlier(in: history)
+        #expect(window.rendered(history).first?.id == "m1")
     }
 
     @Test
-    func loadEarlierAddsAPage() {
-        let history = messages(0..<300)
-        var window = TranscriptWindow()
-
-        window.loadEarlier()
-
-        #expect(window.rendered(history).count == 2 * TranscriptWindow.pageSize)
-    }
-
-    @Test
-    func revealExtendsTheWindowDownToTheMessage() {
-        let history = messages(0..<300)
+    func revealExtendsTheWindowUpToTheMessage() {
+        let history = messages(1...300)
         var window = TranscriptWindow()
 
         window.reveal(index: 10, in: history)
-        #expect(window.rendered(history).first?.id == "m10")
+        #expect(window.rendered(history).first?.id == "m11")
 
         // Revealing an already rendered message never shrinks the window.
         window.reveal(index: 250, in: history)
-        #expect(window.rendered(history).first?.id == "m10")
+        #expect(window.rendered(history).first?.id == "m11")
+    }
+
+    @Test
+    func revealingTheFirstRenderedMessageKeepsItThroughAnAppend() {
+        let history = messages(1...120)
+        var window = TranscriptWindow()
+
+        window.reveal(index: 70, in: history)
+
+        #expect(window.rendered(history + [message("m121")]).first?.id == "m71")
     }
 }
