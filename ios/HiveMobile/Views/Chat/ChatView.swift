@@ -368,21 +368,20 @@ struct ChatView: View {
                 findModel.update(messages: findableMessages, query: findQuery)
             }
         }
-        .onChange(of: store.messages) { previous, current in
+        .onChange(of: store.messages) {
             if findOpen, !findModel.query.isEmpty {
                 findModel.update(messages: findableMessages, query: findModel.query)
             }
-            // The first user message landed after the seed was applied: it is stale.
-            if !Self.consumesSeed(previous), Self.consumesSeed(current),
-               let seed = session.draftPrompt, draft == seed {
+        }
+        .onChange(of: store.hasUserMessage) { _, hasUserMessage in
+            if hasUserMessage, let seed = session.draftPrompt, draft == seed {
                 draft = ""
             }
         }
         .task(id: isLoading) { await raiseAfterGraceDelay(isLoading, $showSkeleton) }
         .task(id: isSyncing) { await raiseAfterGraceDelay(isSyncing, $showSyncing) }
         .onChange(of: projectStore.statusMonitor.connectionState) { _, state in
-            // Only the chat on screen retries: one lower in the navigation
-            // stack must not refocus the store.
+            // Only the chat on screen retries.
             guard state == .connected,
                   projectStore.statusMonitor.viewingSessionId == session.sessionId,
                   store.historyLoadFailed(for: session.sessionId) else { return }
@@ -660,7 +659,6 @@ struct ChatView: View {
 
     private func loadMessages() async {
         let sessionId = session.sessionId
-        store.setFocusedSessionId(sessionId)
         // Instant open: show the saved history (memory, else disk) right away;
         // the fetch below then only pulls what changed since.
         let showsSavedHistory = await store.restoreCachedHistory(for: sessionId)
@@ -879,19 +877,13 @@ struct ChatView: View {
         )
     }
 
-    /// The server-owned composer seed lasts until the first user message
-    /// (an error row alone does not consume it).
-    private static func consumesSeed(_ messages: [ChatMessage]) -> Bool {
-        messages.contains { $0.role == .user }
-    }
-
     private func restoreDraft(for sessionId: String) {
         if let saved = draftStore.restore(workspaceId: workspace.id, sessionId: sessionId) {
             draft = saved.text
             draftAttachments = saved.attachments.map(ImageAttachment.init)
         } else {
             // The session metadata may predate the first send.
-            draft = Self.consumesSeed(store.messages) ? "" : session.draftPrompt ?? ""
+            draft = store.hasUserMessage ? "" : session.draftPrompt ?? ""
             draftAttachments = []
         }
         applySessionRunOptions()

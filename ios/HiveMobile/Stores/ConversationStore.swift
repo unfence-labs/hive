@@ -860,9 +860,6 @@ final class ConversationStore {
         }
     }
 
-    /// Delete one session via the injected `delete` call (REST in the app, a
-    /// stub in tests) and reconcile store state. Returns whether the delete
-    /// succeeded and an error message naming the conversation when it fails.
     func loadSessionList(fetch: () async throws -> [SessionMetadata]) async throws {
         sessionListGeneration += 1
         let generation = sessionListGeneration
@@ -876,6 +873,9 @@ final class ConversationStore {
         sessionList = [session] + (sessionList ?? [])
     }
 
+    /// Delete one session via the injected `delete` call (REST in the app, a
+    /// stub in tests) and reconcile store state. Returns whether the delete
+    /// succeeded and an error message naming the conversation when it fails.
     func deleteSession(
         _ target: SessionMetadata,
         from sessions: [SessionMetadata],
