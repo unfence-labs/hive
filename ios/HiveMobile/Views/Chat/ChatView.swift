@@ -917,9 +917,9 @@ struct ChatView: View {
         proxy.scrollTo(bottomAnchorID, anchor: .bottom)
     }
 
-    /// Render the previous page above the current one. The message that was
-    /// on top stays in place (rows were inserted above it), or the bottom
-    /// does when the whole transcript fit on screen.
+    /// Render the rest of the history above the current rows. The message
+    /// that was on top stays in place (rows were inserted above it), or the
+    /// bottom does when the whole transcript fit on screen.
     private func loadEarlierMessages() {
         guard hasEarlierMessages else { return }
         if isNearScrollBottom {
@@ -927,7 +927,7 @@ struct ChatView: View {
         } else if let topMessageId = renderedMessages.first?.id {
             pendingWindowScroll = .keepOnTop(topMessageId)
         }
-        transcriptWindow.loadEarlier(in: store.messages)
+        transcriptWindow.reveal(index: 0, in: store.messages)
     }
 
     private func formatStreamingElapsed(at date: Date) -> String {
@@ -1334,7 +1334,7 @@ private enum TranscriptWindowScroll {
 }
 
 /// Top row of a windowed transcript: scrolling to it, or tapping it, renders
-/// the previous page.
+/// the rest of the history.
 private struct EarlierMessagesRow: View {
     let onLoad: () -> Void
 
