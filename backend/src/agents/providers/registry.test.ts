@@ -275,7 +275,7 @@ describe("getModelCatalog", () => {
 
     const codexIds = catalog.models.filter((m) => m.provider === "codex").map((m) => m.id);
     expect(codexIds).toEqual([
-      "codex:gpt-6.2-astra", "codex:gpt-6.2-sol", "codex:gpt-6.1-terra", "codex:gpt-6-luna",
+      "codex:gpt-6.3-astra", "codex:gpt-6.2-sol", "codex:gpt-6.1-terra", "codex:gpt-6-luna",
     ]);
   });
 
@@ -284,7 +284,7 @@ describe("getModelCatalog", () => {
     const catalog = getModelCatalog();
 
     const byId = new Map(catalog.models.map((m) => [m.id, m]));
-    expect(byId.get("codex:gpt-6.2-astra")?.capabilities.thinkingLevels).toContain("ultra");
+    expect(byId.get("codex:gpt-6.3-astra")?.capabilities.thinkingLevels).toContain("ultra");
     expect(byId.get("codex:gpt-6.2-sol")?.capabilities.thinkingLevels).toContain("ultra");
     expect(byId.get("codex:gpt-6-luna")?.capabilities.thinkingLevels).not.toContain("ultra");
   });
@@ -361,18 +361,18 @@ describe("markProviderAvailable", () => {
 
 describe("harness minimum version", () => {
   it.each([
-    ["0.169.0", false],
-    ["0.170.0", true],
-    ["0.171.0", true],
+    ["0.177.1", false],
+    ["0.177.3", true],
+    ["0.178.0", true],
     ["1.0.0", true],
     [null, false],
     ["unknown", false],
-    ["0.170.0-alpha.1", false],
+    ["0.177.3-alpha.1", false],
   ])("checks detected version %s without hiding models", (version, compatible) => {
     recordProviderDetection("codex", true, version);
     const catalog = getModelCatalog();
     expect(catalog.models.length).toBeGreaterThan(0);
-    expect(catalog.defaultModelId).toBe("codex:gpt-6.2-sol");
+    expect(catalog.defaultModelId).toBe("codex:gpt-6.3-astra");
     const reason = compatible ? undefined : "Update Codex in settings";
     expect(getProviderUnavailableReason("codex")).toBe(reason);
     expect(catalog.models.every((model) => model.unavailableReason === reason)).toBe(true);
@@ -387,19 +387,19 @@ describe("harness minimum version", () => {
   it("does not treat finding a binary as proof of compatibility", () => {
     markProviderAvailable("codex");
     expect(getProviderUnavailableReason("codex")).toBe("Update Codex in settings");
-    recordProviderDetection("codex", true, "0.169.0");
+    recordProviderDetection("codex", true, "0.177.1");
     markProviderAvailable("codex");
     expect(getProviderUnavailableReason("codex")).toBe("Update Codex in settings");
   });
 
   it("unblocks after re-detection and forgets a previously compatible version", async () => {
-    let stdout = "codex-cli 0.169.0";
+    let stdout = "codex-cli 0.177.1";
     mockExecFile.mockImplementation(
       (_cmd: string, _args: string[], cb: (...a: unknown[]) => void) => cb(null, { stdout, stderr: "" }),
     );
     await detectAvailableProviders();
     expect(getProviderUnavailableReason("codex")).toBe("Update Codex in settings");
-    stdout = "codex-cli 0.170.0";
+    stdout = "codex-cli 0.177.3";
     await detectAvailableProviders();
     expect(getProviderUnavailableReason("codex")).toBeUndefined();
     stdout = "unknown";

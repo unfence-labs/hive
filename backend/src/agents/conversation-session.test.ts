@@ -280,7 +280,7 @@ describe("ConversationSession", () => {
   beforeEach(() => {
     mockProc = createMockProcess();
     mockSpawn.mockReturnValue(mockProc);
-    providerRegistry.markProviderAvailable("codex", "0.170.0");
+    providerRegistry.markProviderAvailable("codex", "0.177.3");
   });
 
   function createSession(opts?: { sessionId?: string; command?: string; skipPermissions?: boolean; sessionKind?: "chat" | "automation" | "brain"; draftPrompt?: string }) {
@@ -300,7 +300,7 @@ describe("ConversationSession", () => {
     const session = createSession({ sessionKind, draftPrompt: "Keep this draft" });
     const messages: WsOutgoing[] = [];
     session.on("message", (message) => messages.push(message));
-    providerRegistry.recordProviderDetection("codex", true, "0.169.0");
+    providerRegistry.recordProviderDetection("codex", true, "0.177.1");
 
     expect(() => session.sendMessage("Run this", { model: "codex:gpt-5.5" }))
       .toThrow("Update Codex in settings");
@@ -320,7 +320,7 @@ describe("ConversationSession", () => {
     expect(() => session.sendMessage("/goal Ship this", { model: "codex:gpt-5.5" }))
       .toThrow("Update Codex in settings");
     expect(await session.getMessages()).toEqual([]);
-    providerRegistry.recordProviderDetection("codex", true, "0.170.0");
+    providerRegistry.recordProviderDetection("codex", true, "0.177.3");
     session.sendMessage("Run this", { model: "codex:gpt-5.5" });
     await completeAppServerTurn(mockProc, "updated-thread", "updated-turn");
     await session.drain();
@@ -336,7 +336,7 @@ describe("ConversationSession", () => {
     const history = await session.getMessages();
     const runOptions = session.metadata.lastRunOptions;
 
-    providerRegistry.recordProviderDetection("codex", true, "0.169.0");
+    providerRegistry.recordProviderDetection("codex", true, "0.177.1");
     expect(() => session.sendMessage("Next turn", { model: "codex:gpt-5.6-sol" }))
       .toThrow("Update Codex in settings");
     expect(session.metadata.lastRunOptions).toEqual(runOptions);
@@ -4635,9 +4635,9 @@ describe("ConversationSession", () => {
     const session = createSession({ sessionId: "reject-unsupported-codex-personality" });
 
     expect(() => session.sendMessage("Hello", {
-      model: "codex:gpt-6.2-astra",
+      model: "codex:gpt-6.3-astra",
       outputStyle: "friendly",
-    })).toThrow('Output style "friendly" is not supported by model "codex:gpt-6.2-astra"');
+    })).toThrow('Output style "friendly" is not supported by model "codex:gpt-6.3-astra"');
   });
 
   it("rejects switching a locked Codex personality to an unsupported model", async () => {
@@ -4669,7 +4669,7 @@ describe("ConversationSession", () => {
     }));
     await waitForMessages(messages, "done");
 
-    expect(() => session.sendMessage("Second", { model: "codex:gpt-6.2-astra" })).not.toThrow();
+    expect(() => session.sendMessage("Second", { model: "codex:gpt-6.3-astra" })).not.toThrow();
     expect(session.metadata.lastRunOptions?.outputStyle).toBe("default");
   });
 
@@ -4678,7 +4678,7 @@ describe("ConversationSession", () => {
     const messages: WsOutgoing[] = [];
     session.on("message", (message) => messages.push(message));
 
-    session.sendMessage("First", { model: "codex:gpt-6.2-astra" });
+    session.sendMessage("First", { model: "codex:gpt-6.3-astra" });
     await completeAppServerTurn(mockProc, "thread-codex-unsupported", "turn-codex-unsupported");
     await waitForMessages(messages, "done");
 
