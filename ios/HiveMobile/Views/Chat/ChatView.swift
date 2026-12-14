@@ -1,4 +1,3 @@
-import Combine
 import SwiftUI
 
 private struct ChatReadProgress: Hashable {
@@ -23,6 +22,7 @@ struct ChatView: View {
     @State private var draftAttachments: [ImageAttachment] = []
     @State private var isNearScrollBottom = true
     @State private var isTouchingTranscript = false
+    @State private var isScrollingTranscript = false
     @State private var showQuestionSheet = false
     @State private var findOpen = false
     @State private var findQuery = ""
@@ -219,12 +219,27 @@ struct ChatView: View {
                     .defaultScrollAnchor(.topLeading, for: .alignment)
                     .scrollDismissesKeyboard(.interactively)
                     .onAppear {
-                        scrollToBottom(proxy, force: true)
+                        proxy.scrollTo(bottomAnchorID, anchor: .bottom)
                     }
-                    .onScrollGeometryChange(for: Bool.self) { geometry in
-                        geometry.contentSize.height - geometry.visibleRect.maxY < Self.scrollBottomTolerance
-                    } action: { _, isNearBottom in
-                        isNearScrollBottom = isNearBottom
+                    .onScrollPhaseChange { _, phase in
+                        isScrollingTranscript = phase == .tracking || phase == .interacting || phase == .decelerating
+                    }
+                    .onScrollGeometryChange(for: TranscriptViewport.self) { geometry in
+                        TranscriptViewport(
+                            contentHeight: geometry.contentSize.height,
+                            containerHeight: geometry.containerSize.height,
+                            bottomInset: geometry.contentInsets.bottom,
+                            offset: geometry.contentOffset.y
+                        )
+                    } action: { previous, current in
+                        // A resize can move the bottom farther than the follow threshold
+                        // in a single frame. Keep the pre-layout intent until we settle.
+                        if isNearScrollBottom, !isScrollingTranscript, !isTouchingTranscript, !findOpen,
+                           current.needsBottomCorrection(after: previous) {
+                            proxy.scrollTo(bottomAnchorID, anchor: .bottom)
+                        } else {
+                            isNearScrollBottom = current.isNearBottom
+                        }
                     }
                     .background(
                         // A finger on the transcript pauses auto-scroll AND the
@@ -241,29 +256,6 @@ struct ChatView: View {
                             transcriptScroller.collectionView = collectionView
                         }
                     )
-                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-                        scrollToBottomIfNeeded(proxy)
-                    }
-                    .onChange(of: store.messages.count) {
-                        scrollToBottomIfNeeded(proxy)
-                    }
-                    .onChange(of: store.currentText) {
-                        scrollToBottomIfNeeded(proxy)
-                    }
-                    .onChange(of: store.reasoningSegments) {
-                        scrollToBottomIfNeeded(proxy)
-                    }
-                    .onChange(of: store.activeToolCalls.count) {
-                        scrollToBottomIfNeeded(proxy)
-                    }
-                    .onChange(of: store.activeAgentActivities.count) {
-                        scrollToBottomIfNeeded(proxy)
-                    }
-                    .onChange(of: store.isStreaming) { _, isStreaming in
-                        if isStreaming {
-                            scrollToBottomIfNeeded(proxy)
-                        }
-                    }
                     .onChange(of: findModel.activeMatch) { _, match in
                         guard findOpen, let match else { return }
                         scrollToFindMatch(match, proxy: proxy)
@@ -271,6 +263,12 @@ struct ChatView: View {
                 }
             }
 
+            // Give the list only the space above the entire composer, including
+            // restored drafts, attachments, suggestions and the task tracker.
+            if !findOpen, store.sessionId == session.sessionId {
+                composerStack
+                    .layoutPriority(1)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .hiveScreenBackground()
@@ -307,11 +305,6 @@ struct ChatView: View {
                     onClose: closeFind
                 )
                 .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !findOpen, store.sessionId == session.sessionId {
-                composerStack
             }
         }
         .navigationTitle(navigationTitle)
@@ -540,8 +533,6 @@ struct ChatView: View {
     }
 
     // MARK: - Streaming Activity
-
-    private static let scrollBottomTolerance: CGFloat = 96
 
     private var streamingMessage: ChatMessage? {
         // Keep a completed timeline visible while idle status is reconciled with REST.
@@ -833,15 +824,6 @@ struct ChatView: View {
 
     private static let bottomAnchorID = "chat-bottom-anchor"
     private var bottomAnchorID: String { Self.bottomAnchorID }
-
-    private func scrollToBottomIfNeeded(_ proxy: ScrollViewProxy) {
-        scrollToBottom(proxy, force: false)
-    }
-
-    private func scrollToBottom(_ proxy: ScrollViewProxy, force: Bool) {
-        guard force || (isNearScrollBottom && !isTouchingTranscript && !findOpen) else { return }
-        proxy.scrollTo(bottomAnchorID, anchor: .bottom)
-    }
 
     private func formatStreamingElapsed(at date: Date) -> String {
         guard let startedAt = store.streamingStartedAt else {
