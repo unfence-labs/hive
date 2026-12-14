@@ -70,7 +70,7 @@ describe("GET /api/models", () => {
     authenticationStates.codex = "authenticated";
     const config = await loadConfig(tempDir);
     await saveConfig({ ...config, defaultModelId: "codex:gpt-6.2-sol" }, tempDir);
-    recordProviderDetection("codex", true, "0.169.0");
+    recordProviderDetection("codex", true, "0.177.1");
 
     const blocked = (await app.inject({ method: "GET", url: "/api/models" })).json();
     expect(blocked.defaultModelId).toBe("codex:gpt-6.2-sol");
@@ -78,7 +78,7 @@ describe("GET /api/models", () => {
       id: "codex:gpt-6.2-sol", unavailableReason: "Update Codex in settings",
     }));
 
-    recordProviderDetection("codex", true, "0.170.0");
+    recordProviderDetection("codex", true, "0.177.3");
     const updated = (await app.inject({ method: "GET", url: "/api/models" })).json();
     expect(updated.defaultModelId).toBe("codex:gpt-6.2-sol");
     expect(updated.models.find((model: { id: string }) => model.id === "codex:gpt-6.2-sol"))

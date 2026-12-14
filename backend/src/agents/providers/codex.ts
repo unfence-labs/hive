@@ -20,15 +20,17 @@ export function codexPersonalityFromOutputStyle(
   }
 }
 
-// Mirrors the current Codex CLI 0.171 lineup, collapsing previous-generation
+// Mirrors the current Codex CLI 0.177 lineup, collapsing previous-generation
 // models into their current replacement while retaining aliases for stored
-// sessions and Team agents. The GPT-6.2 models require CLI >= 0.170.
+// sessions and Team agents. GPT-6.3 Astra requires CLI >= 0.177.3. Its
+// "persistent" effort (24-hour turn budget) is intentionally not exposed.
 const CODEX_MODELS: ModelDefinition[] = [
   {
-    id: "gpt-6.2-astra",
-    label: "GPT-6.2 Astra",
-    cliValue: "gpt-6.2-astra",
-    aliases: ["gpt-6-astra"],
+    id: "gpt-6.3-astra",
+    label: "GPT-6.3 Astra",
+    cliValue: "gpt-6.3-astra",
+    aliases: ["gpt-6.2-astra", "gpt-6-astra"],
+    isDefault: true,
     contextWindow: 272_000,
     thinkingLevels: ["low", "medium", "high", "xhigh", "max", "ultra"],
   },
@@ -37,7 +39,6 @@ const CODEX_MODELS: ModelDefinition[] = [
     label: "GPT-6.2 Sol",
     cliValue: "gpt-6.2-sol",
     aliases: ["gpt-6.1-sol", "gpt-6-sol", "gpt-5.6-sol", "gpt-5.5", "gpt-5.4", "gpt-5.3-codex"],
-    isDefault: true,
     contextWindow: 500_000,
     thinkingLevels: ["low", "medium", "high", "xhigh", "max", "ultra"],
     outputStyles: ["default", "friendly", "pragmatic", "none"],
@@ -72,7 +73,7 @@ const CODEX_CAPABILITIES: ProviderCapabilities = {
 export class CodexProvider implements AgentProvider {
   readonly id = "codex";
   readonly command = "codex";
-  readonly minimumCliVersion = "0.170.0";
+  readonly minimumCliVersion = "0.177.3";
   readonly models = CODEX_MODELS;
   readonly capabilities = CODEX_CAPABILITIES;
 }
