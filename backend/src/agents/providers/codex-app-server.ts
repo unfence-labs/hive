@@ -642,8 +642,12 @@ export class CodexAppServerSession extends EventEmitter<CodexAppServerEvent> {
         break;
       case "remoteControl/status/changed":
       case "account/rateLimits/updated":
+      case "account/updated":
+      case "skills/changed":
       case "turn/diff/updated":
+      case "turn/moderationMetadata":
       case "thread/settings/updated":
+      case "thread/readState/changed":
       case "serverRequest/resolved":
         break;
       case "thread/compacted":
