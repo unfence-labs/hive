@@ -429,6 +429,8 @@ final class HubStatusMonitor {
             break
         case .markNow:
             markActivity(for: workspaceId)
+        case .markNowThrottled:
+            markActivity(for: workspaceId, throttled: true)
         case .markLatestMessageTimestamp:
             guard case .history(let messages, _) = event,
                   let latest = messages.compactMap({ parseTimestamp($0.timestamp) }).max() else {
@@ -441,8 +443,16 @@ final class HubStatusMonitor {
         }
     }
 
-    private func markActivity(for workspaceId: String, at date: Date = Date()) {
-        if let current = workspaceLastActivityAt[workspaceId], current >= date {
+    /// The Hub sorts on these dates and stays alive under every pushed screen,
+    /// while a running agent marks activity on each tool event. Throttled marks
+    /// closer than this to the current one are dropped, so the Hub re-sorts at
+    /// most once per interval per workspace mid-turn; the turn's end and
+    /// server timestamps always land.
+    static let activityMarkInterval: TimeInterval = 2
+
+    private func markActivity(for workspaceId: String, at date: Date = Date(), throttled: Bool = false) {
+        if let current = workspaceLastActivityAt[workspaceId],
+           date.timeIntervalSince(current) <= (throttled ? Self.activityMarkInterval : 0) {
             return
         }
         workspaceLastActivityAt[workspaceId] = date

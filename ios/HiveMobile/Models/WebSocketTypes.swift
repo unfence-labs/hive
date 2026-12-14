@@ -390,10 +390,12 @@ enum WsOutgoing: Decodable {
 
 /// How a hub-level event should update a workspace's last-activity timestamp
 /// (used for hub sorting). Per-token events are ignored so streaming does not
-/// write observable hub state on every fragment.
+/// write observable hub state on every fragment; mid-turn tool events are
+/// throttled for the same reason.
 enum HubActivityMarking: Equatable {
     case ignore
     case markNow
+    case markNowThrottled
     case markLatestMessageTimestamp
     case markIfStreaming
 }
@@ -408,8 +410,9 @@ func hubActivityMarking(for event: WsOutgoing) -> HubActivityMarking {
         return .markLatestMessageTimestamp
     case .status:
         return .markIfStreaming
-    case .toolUse, .toolResult, .agentActivity, .toolInputRequired, .toolInputResolved,
-         .done, .error, .cancelled, .userMessage, .unknown:
+    case .toolUse, .toolResult, .agentActivity, .toolInputRequired, .toolInputResolved:
+        return .markNowThrottled
+    case .done, .error, .cancelled, .userMessage, .unknown:
         return .markNow
     }
 }

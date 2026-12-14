@@ -54,19 +54,23 @@ struct HubActivityMarkingTests {
     }
 
     @Test
-    func remainingEventsMarkNow() {
+    func midTurnToolEventsMarkThrottled() {
         #expect(hubActivityMarking(for: .toolUse(
             sessionId: "s", id: "t", name: "Read", input: "{}", parentToolUseId: nil
-        )) == .markNow)
-        #expect(hubActivityMarking(for: .toolResult(sessionId: "s", toolUseId: "t", output: "ok")) == .markNow)
+        )) == .markNowThrottled)
+        #expect(hubActivityMarking(for: .toolResult(sessionId: "s", toolUseId: "t", output: "ok")) == .markNowThrottled)
         #expect(hubActivityMarking(for: .agentActivity(
             sessionId: "s",
             activity: .planUpdate(.init(id: "plan-1", steps: []))
-        )) == .markNow)
+        )) == .markNowThrottled)
         #expect(hubActivityMarking(for: .toolInputRequired(
             sessionId: "s", requestId: "r", toolName: "AskUserQuestion", toolUseId: "t", input: "{}"
-        )) == .markNow)
-        #expect(hubActivityMarking(for: .toolInputResolved(sessionId: "s")) == .markNow)
+        )) == .markNowThrottled)
+        #expect(hubActivityMarking(for: .toolInputResolved(sessionId: "s")) == .markNowThrottled)
+    }
+
+    @Test
+    func turnBoundaryAndUnknownEventsMarkNow() {
         #expect(hubActivityMarking(for: .done(
             sessionId: "s", durationMs: nil, inputTokens: nil, outputTokens: nil,
             contextUsedTokens: nil, contextWindowTokens: nil, pendingToolName: nil
