@@ -7,7 +7,7 @@ struct ConversationStoreForegroundReconcileTests {
     /// never receives `done`. On foreground the hub bootstrap only resends
     /// `status: idle` for the finished session. The streaming indicator must
     /// clear AND the finalized last message must be reconciled from REST — the
-    /// store has to request a history refetch (onTurnCompleted), otherwise the
+    /// store has to request a history refetch (onHistoryRefreshNeeded), otherwise the
     /// last agent message stays missing until the conversation view reloads.
     @Test @MainActor
     func backgroundedTurnCompletionRequestsHistoryReconcileOnForeground() {
@@ -21,7 +21,7 @@ struct ConversationStoreForegroundReconcileTests {
         #expect(store.isStreaming)
 
         var reconciledSession: String?
-        store.onTurnCompleted = { reconciledSession = $0 }
+        store.onHistoryRefreshNeeded = { reconciledSession = $0 }
 
         store.handle(.status(status: .idle, sessionId: "s", streaming: false,
                              streamingStartedAt: nil, lockedProvider: nil))
@@ -38,7 +38,7 @@ struct ConversationStoreForegroundReconcileTests {
         store.setFocusedSessionId("s")
 
         var reconciledSession: String?
-        store.onTurnCompleted = { reconciledSession = $0 }
+        store.onHistoryRefreshNeeded = { reconciledSession = $0 }
 
         store.handle(.status(status: .idle, sessionId: "s", streaming: false,
                              streamingStartedAt: nil, lockedProvider: nil))
@@ -62,7 +62,7 @@ struct ConversationStoreForegroundReconcileTests {
                            contextWindowTokens: nil, pendingToolName: nil))
 
         var reconciledCount = 0
-        store.onTurnCompleted = { _ in reconciledCount += 1 }
+        store.onHistoryRefreshNeeded = { _ in reconciledCount += 1 }
 
         store.handle(.status(status: .idle, sessionId: "s", streaming: false,
                              streamingStartedAt: nil, lockedProvider: nil))

@@ -63,10 +63,14 @@ final class ConversationStore {
     /// Used to discard stale REST history fetches on a per-session basis.
     private var historyTokenBySession: [String: Int] = [:]
 
-    /// Called when a turn finishes (done/cancelled) with the session ID.
-    /// ChatView wires this to re-fetch messages from REST so client-generated
-    /// UUIDs are replaced with backend-assigned IDs.
-    var onTurnCompleted: ((String) -> Void)?
+    private var historyRequests: [String: Task<Void, Never>] = [:]
+
+    /// Only a mounted chat observes invalidations. Other sessions refresh on open.
+    @ObservationIgnored var onHistoryRefreshNeeded: ((String) -> Void)?
+
+    /// nil means the workspace list has never loaded. An empty list is a cache hit.
+    private(set) var sessions: [SessionMetadata]?
+    @ObservationIgnored private var sessionsRevision = 0
 
     /// Per-session transient streaming state. Keyed by session ID.
     var sessionStreams: [String: SessionStreamState] = [:]
@@ -357,17 +361,13 @@ final class ConversationStore {
                             inputTokens: inputTokens, outputTokens: outputTokens,
                             contextUsedTokens: contextUsedTokens,
                             contextWindowTokens: contextWindowTokens)
-            lastHistoryFetchAt.removeValue(forKey: sid)
-            bumpHistoryToken(for: sid)
-            onTurnCompleted?(sid)
+            invalidateHistory(for: sid)
             registerVisibleCompletion(for: sid)
 
         case .cancelled(let sid, let errorDetail, _, let durationMs):
             flushStreamingDeltas()
             finalizeMessage(sessionId: sid, durationMs: durationMs, cancelled: true, errorDetail: errorDetail)
-            lastHistoryFetchAt.removeValue(forKey: sid)
-            bumpHistoryToken(for: sid)
-            onTurnCompleted?(sid)
+            invalidateHistory(for: sid)
 
         case .error(let message, let errorSessionId, let clientMessageId):
             flushStreamingDeltas()
@@ -422,9 +422,7 @@ final class ConversationStore {
                     // Turn ended without a `done` (e.g. finished while backgrounded):
                     // reconcile the finalized message from REST like `done` does.
                     if wasStreaming {
-                        lastHistoryFetchAt.removeValue(forKey: sid)
-                        bumpHistoryToken(for: sid)
-                        onTurnCompleted?(sid)
+                        invalidateHistory(for: sid)
                     }
                 }
             }
@@ -467,8 +465,10 @@ final class ConversationStore {
                 cacheMessages(messages, for: sid)
             } else if isActive {
                 applyActiveDerivations()
-            } else {
-                lastHistoryFetchAt.removeValue(forKey: sid)
+            }
+            // An echo can race a REST response that predates the new message.
+            if !alreadyExists {
+                invalidateHistory(for: sid, refresh: historyRequests[sid] != nil)
             }
 
         case .history(let msgs, let incomingSessionId):
@@ -505,9 +505,17 @@ final class ConversationStore {
         }
     }
 
-    /// Cached finalized messages for a session, if any have been fetched before.
-    /// Used by ChatView to render instantly on switch-back while the authoritative
-    /// REST refetch runs in the background.
+    /// Never show the previous session during navigation. A known empty history,
+    /// live content or a local send can all be displayed before REST completes.
+    func isLoadingHistory(for id: String) -> Bool {
+        guard sessionId == id else { return true }
+        return messages.isEmpty && !isStreaming && serverHistory[id] == nil && !historyLoadFailed(for: id)
+    }
+
+    func isRefreshingHistory(for id: String) -> Bool {
+        historyRequests[id] != nil && !isLoadingHistory(for: id)
+    }
+
     func cachedMessages(for sessionId: String) -> [ChatMessage]? {
         messagesBySession[sessionId]
     }
@@ -527,34 +535,7 @@ final class ConversationStore {
 
         guard sessionId == self.sessionId else { return }
 
-        // Reconcile any stale in-progress stream slot for a non-streaming session.
-        // History only carries finalized turns, so when it arrives for a session
-        // that is NOT actively streaming, any leftover stream slot has already been
-        // persisted into `messages` (e.g. the turn finished while the socket was a
-        // backgrounded zombie). Rebuild a CLEAN slot containing only pending tool
-        // inputs (an unanswered question/plan), or drop the stale slot entirely.
-        // During streaming, live WS state takes precedence, so we leave it untouched.
-        // Runs before the `messages` assignment so its `didSet` derivation pass
-        // sees the reconciled stream state (one recompute, not two).
-        let existingStream = sessionStreams[sessionId]
-        if existingStream?.isStreaming != true {
-            // A store-owned failed send is not part of REST history; carry it
-            // across the reconciliation so a refetch never erases the error row.
-            let preservedFailedSend = existingStream?.failedSend
-            let derived = derivePendingToolInputsFromHistory(msgs)
-            if !derived.isEmpty {
-                let rebuilt = SessionStreamState()
-                rebuilt.pendingToolInputs = derived
-                rebuilt.failedSend = preservedFailedSend
-                sessionStreams[sessionId] = rebuilt
-            } else if preservedFailedSend != nil {
-                let rebuilt = SessionStreamState()
-                rebuilt.failedSend = preservedFailedSend
-                sessionStreams[sessionId] = rebuilt
-            } else if existingStream != nil {
-                sessionStreams.removeValue(forKey: sessionId)
-            }
-        }
+        reconcileStream(with: msgs, for: sessionId)
 
         for serverMessage in msgs where !previouslyKnownIds.contains(serverMessage.id) {
             guard let idx = optimisticSendIndex(for: serverMessage) else { continue }
@@ -573,6 +554,22 @@ final class ConversationStore {
         }
     }
 
+    private func reconcileStream(with msgs: [ChatMessage], for sessionId: String) {
+        // A turn may have finished while disconnected. Drop stale live content,
+        // keeping unanswered questions and any local failure outside the transcript.
+        let existing = sessionStreams[sessionId]
+        guard existing?.isStreaming != true else { return }
+        let pending = derivePendingToolInputsFromHistory(msgs)
+        if !pending.isEmpty || existing?.failedSend != nil {
+            let rebuilt = SessionStreamState()
+            rebuilt.pendingToolInputs = pending
+            rebuilt.failedSend = existing?.failedSend
+            sessionStreams[sessionId] = rebuilt
+        } else if existing != nil {
+            sessionStreams.removeValue(forKey: sessionId)
+        }
+    }
+
     func lastServerMessageId(for sessionId: String?) -> String? {
         guard let sessionId else { return nil }
         return serverHistory[sessionId]?.last?.id
@@ -580,6 +577,17 @@ final class ConversationStore {
 
     func applyIncrementalHistory(_ tail: [ChatMessage], for sessionId: String) {
         let base = serverHistory[sessionId] ?? []
+        if tail.isEmpty, !base.isEmpty {
+            lastHistoryFetchAt[sessionId] = Date()
+            // The transcript is unchanged. An idle stream can still need cleanup
+            // after a disconnect, even if REST already delivered the final turn.
+            if self.sessionId == sessionId, !isStreaming {
+                let hadStream = activeStream != nil
+                reconcileStream(with: base, for: sessionId)
+                if hadStream { applyActiveDerivations() }
+            }
+            return
+        }
         let baseIds = Set(base.map(\.id))
         // The backend returns the FULL list when the since-id is unknown; a
         // genuine tail never shares ids with the base, so overlap means replace.
@@ -685,9 +693,7 @@ final class ConversationStore {
             content: message.content, images: payload?.images, fileMentions: payload?.fileMentions,
             options: payload?.options, sessionId: message.sessionId, clientMessageId: localId
         )) ?? false
-        if sent {
-            bumpHistoryToken(for: message.sessionId)
-        } else {
+        if !sent {
             userSendStates[localId] = .failed
         }
         return sent
@@ -749,7 +755,23 @@ final class ConversationStore {
 
     /// Invalidate in-flight REST history requests for a session.
     func bumpHistoryToken(for sessionId: String?) {
-        _ = beginHistoryRequest(for: sessionId)
+        guard let sessionId else { return }
+        historyRequests.removeValue(forKey: sessionId)?.cancel()
+        beginHistoryRequest(for: sessionId)
+    }
+
+    private func invalidateHistory(for id: String, refresh: Bool = true) {
+        lastHistoryFetchAt.removeValue(forKey: id)
+        bumpHistoryToken(for: id)
+        if refresh, id == sessionId { onHistoryRefreshNeeded?(id) }
+    }
+
+    /// After a gap in hub events, only the visible conversation needs an eager fetch.
+    func invalidateHistories(refreshVisible: Bool) {
+        lastHistoryFetchAt.removeAll()
+        if let sessionId {
+            invalidateHistory(for: sessionId, refresh: refreshVisible)
+        }
     }
 
     func setFocusedSessionId(_ value: String?) {
@@ -757,12 +779,26 @@ final class ConversationStore {
         applyActiveDerivations()
     }
 
+    /// Focus and restore synchronously, then let REST and the live subscription
+    /// start independently. The callback belongs only to the visible chat.
+    func openSession(_ id: String, refresh: @escaping (String) -> Void) {
+        if sessionId != id { prepareSessionSwitch(id) }
+        isChatVisible = true
+        onHistoryRefreshNeeded = refresh
+        refresh(id)
+    }
+
+    func closeSession(_ id: String) {
+        guard sessionId == id else { return }
+        isChatVisible = false
+        onHistoryRefreshNeeded = nil
+    }
+
     func prepareSessionSwitch(_ newSessionId: String) {
         let previousSessionId = sessionId
         sessionId = newSessionId
-        // Restore from the per-session cache for instant switch-back (no empty
-        // flash). The REST refetch in ChatView replaces this with the
-        // authoritative copy. Empty array when this session was never viewed.
+        // Restore before any network work. The server cache distinguishes an
+        // empty conversation from one that has never been fetched.
         messages = messagesBySession[newSessionId] ?? []
         lockedProvider = nil
         bumpHistoryToken(for: previousSessionId)
@@ -775,6 +811,7 @@ final class ConversationStore {
         pendingTimelineTextBySession.removeValue(forKey: removedSessionId)
         pendingTextBySession.removeValue(forKey: removedSessionId)
         pendingReasoningBySession.removeValue(forKey: removedSessionId)
+        historyRequests.removeValue(forKey: removedSessionId)?.cancel()
         historyTokenBySession.removeValue(forKey: removedSessionId)
         historyLoadFailedSessionIds.remove(removedSessionId)
         messagesBySession.removeValue(forKey: removedSessionId)
@@ -797,12 +834,24 @@ final class ConversationStore {
         }
     }
 
+    func refreshSessions(fetch: () async throws -> [SessionMetadata]) async throws {
+        sessionsRevision += 1
+        let revision = sessionsRevision
+        let result = try await fetch()
+        guard revision == sessionsRevision else { return }
+        sessions = result.filter { $0.kind != "terminal" }
+    }
+
+    func addSession(_ session: SessionMetadata) {
+        sessionsRevision += 1
+        sessions = [session] + (sessions ?? []).filter { $0.sessionId != session.sessionId }
+    }
+
     /// Delete one session via the injected `delete` call (REST in the app, a
     /// stub in tests) and reconcile store state. Returns whether the delete
     /// succeeded and an error message naming the conversation when it fails.
     func deleteSession(
         _ target: SessionMetadata,
-        from sessions: [SessionMetadata],
         focusedSessionId: String?,
         delete: (String) async throws -> Void
     ) async -> (deleted: Bool, errorMessage: String?) {
@@ -814,8 +863,10 @@ final class ConversationStore {
             return (false, "Failed to delete \"\(target.displayTitle)\": \(error.localizedDescription)")
         }
 
+        sessionsRevision += 1
+        sessions?.removeAll { $0.sessionId == target.sessionId }
         if let focusedSessionId, focusedSessionId == target.sessionId {
-            let fallbackSessionId = sessions.first { $0.sessionId != target.sessionId }?.sessionId
+            let fallbackSessionId = sessions?.first?.sessionId
             if sessionId == nil {
                 setFocusedSessionId(focusedSessionId)
             }
@@ -962,30 +1013,43 @@ final class ConversationStore {
 
     func loadHistoryIfNeeded(
         for sessionId: String,
-        freshnessWindow: TimeInterval = 5,
-        fetch: (_ since: String?) async throws -> [ChatMessage]
+        freshnessWindow: TimeInterval = 5 * 60,
+        fetch: @escaping @MainActor (_ since: String?) async throws -> [ChatMessage]
     ) async {
         guard self.sessionId == sessionId else { return }
-        if cachedMessages(for: sessionId) != nil, isHistoryFresh(sessionId, within: freshnessWindow) {
+        if isHistoryFresh(sessionId, within: freshnessWindow) { return }
+        if let pending = historyRequests[sessionId] {
+            await pending.value
             return
         }
+
         let requestToken = beginHistoryRequest(for: sessionId)
         let since = lastServerMessageId(for: sessionId)
-        do {
-            let msgs = try await fetch(since)
-            guard self.sessionId == sessionId,
-                  historyToken(for: sessionId) == requestToken else { return }
-            historyLoadFailedSessionIds.remove(sessionId)
-            if since != nil {
-                applyIncrementalHistory(msgs, for: sessionId)
-            } else {
-                applyFetchedHistory(msgs, for: sessionId)
+        historyLoadFailedSessionIds.remove(sessionId)
+        let request = Task {
+            defer {
+                if historyToken(for: sessionId) == requestToken {
+                    historyRequests.removeValue(forKey: sessionId)
+                }
             }
-        } catch is CancellationError {
-        } catch {
-            guard historyToken(for: sessionId) == requestToken else { return }
-            historyLoadFailedSessionIds.insert(sessionId)
+            guard !Task.isCancelled else { return }
+            do {
+                let msgs = try await fetch(since)
+                guard self.sessionId == sessionId,
+                      historyToken(for: sessionId) == requestToken else { return }
+                if since != nil {
+                    applyIncrementalHistory(msgs, for: sessionId)
+                } else {
+                    applyFetchedHistory(msgs, for: sessionId)
+                }
+            } catch is CancellationError {
+            } catch {
+                guard historyToken(for: sessionId) == requestToken else { return }
+                historyLoadFailedSessionIds.insert(sessionId)
+            }
         }
+        historyRequests[sessionId] = request
+        await request.value
     }
 
     func historyLoadFailed(for sessionId: String?) -> Bool {

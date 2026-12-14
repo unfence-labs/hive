@@ -354,6 +354,9 @@ final class HubStatusMonitor {
         connectionState = state
         if state == .connected {
             connectionGeneration += 1
+            if connectionGeneration > 1 {
+                recoverConversationHistory()
+            }
             requestMarkReadIfNeeded()
         }
     }
@@ -504,8 +507,19 @@ final class HubStatusMonitor {
         hubConnection?.probeLiveness()
     }
 
-    func appDidBecomeActive() {
+    private func recoverConversationHistory() {
+        for (workspaceId, store) in storeCache.stores {
+            let visible = isAppActive && workspaceId == viewingWorkspaceId && viewingSessionId != nil
+                && viewingSessionId == store.sessionId
+            store.invalidateHistories(refreshVisible: visible)
+        }
+    }
+
+    func appDidBecomeActive(returningFromBackground: Bool = false) {
         isAppActive = true
+        if returningFromBackground {
+            recoverConversationHistory()
+        }
         requestMarkReadIfNeeded()
         forceRefresh()
     }

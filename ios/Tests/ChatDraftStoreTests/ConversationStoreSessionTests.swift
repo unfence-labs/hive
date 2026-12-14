@@ -523,6 +523,15 @@ struct ConversationStoreSessionTests {
         #expect(stream?.isStreaming == false)
         #expect(stream?.pendingToolInputs.count == 1)
         #expect(stream?.pendingToolInputs.first?.toolName == "AskUserQuestion")
+
+        // A late terminal frame clears the slot after REST already returned the question.
+        store.handle(.done(sessionId: "session-1", durationMs: nil, inputTokens: nil, outputTokens: nil,
+                           contextUsedTokens: nil, contextWindowTokens: nil, pendingToolName: nil))
+        #expect(store.pendingToolInputs.isEmpty)
+        let runs = store.historyDerivationRunCount
+        store.applyIncrementalHistory([], for: "session-1")
+        #expect(store.pendingToolInputs.first?.toolUseId == "ask-1")
+        #expect(store.historyDerivationRunCount == runs)
     }
 
     @Test @MainActor
@@ -846,7 +855,7 @@ struct ConversationStoreSessionTests {
         #expect(store.isStreaming == false)
     }
 
-    private func makeSession(id: String, title: String?) -> SessionMetadata {
+    private func makeSession(id: String, title: String?, kind: String? = nil) -> SessionMetadata {
         SessionMetadata(
             sessionId: id,
             providerSessionId: nil,
@@ -857,8 +866,43 @@ struct ConversationStoreSessionTests {
             updatedAt: "2026-01-01T00:00:00.000Z",
             assistantMessageCount: 0,
             readAssistantMessageCount: 0,
-            lockedProvider: nil
+            lockedProvider: nil,
+            kind: kind
         )
+    }
+
+    @Test @MainActor
+    func sessionListRetainsCachedRowsDuringRefreshAndOnFailure() async throws {
+        let store = ConversationStore()
+        let chat = makeSession(id: "chat", title: "Chat")
+        let terminal = makeSession(id: "shell", title: "Terminal", kind: "terminal")
+        #expect(store.sessions == nil)
+        try await store.refreshSessions { [terminal] }
+        #expect(store.sessions == [])
+        try await store.refreshSessions { [chat, terminal] }
+        do {
+            try await store.refreshSessions {
+                #expect(store.sessions == [chat])
+                throw URLError(.notConnectedToInternet)
+            }
+        } catch is URLError {}
+        #expect(store.sessions == [chat])
+    }
+
+    @Test @MainActor
+    func lateListResponseCannotUndoCreateOrDelete() async throws {
+        let store = ConversationStore()
+        let chat = makeSession(id: "chat", title: "Chat")
+        try await store.refreshSessions {
+            store.addSession(chat)
+            return []
+        }
+        #expect(store.sessions == [chat])
+        try await store.refreshSessions {
+            _ = await store.deleteSession(chat, focusedSessionId: nil) { _ in }
+            return [chat]
+        }
+        #expect(store.sessions == [])
     }
 
     @Test @MainActor
@@ -866,14 +910,16 @@ struct ConversationStoreSessionTests {
         let store = ConversationStore()
         let target = makeSession(id: "session-1", title: "Fix login bug")
         let other = makeSession(id: "session-2", title: "Ship release")
+        store.addSession(other)
+        store.addSession(target)
 
         let outcome = await store.deleteSession(
             target,
-            from: [target, other],
             focusedSessionId: nil
         ) { _ in }
 
         #expect(outcome.deleted)
+        #expect(store.sessions == [other])
         #expect(outcome.errorMessage == nil)
     }
 
@@ -887,7 +933,6 @@ struct ConversationStoreSessionTests {
 
         let outcome = await store.deleteSession(
             target,
-            from: [target],
             focusedSessionId: nil
         ) { _ in throw DeleteError() }
 
@@ -904,7 +949,6 @@ struct ConversationStoreSessionTests {
 
         let outcome = await store.deleteSession(
             target,
-            from: [target],
             focusedSessionId: nil
         ) { _ in throw DeleteError() }
 
@@ -919,7 +963,6 @@ struct ConversationStoreSessionTests {
 
         let outcome = await store.deleteSession(
             target,
-            from: [target],
             focusedSessionId: nil
         ) { _ in throw CancellationError() }
 
@@ -946,14 +989,16 @@ struct ConversationStoreSessionTests {
         ], for: "session-1")
         let target = makeSession(id: "session-1", title: "Fix login bug")
         let other = makeSession(id: "session-2", title: "Ship release")
+        store.addSession(other)
+        store.addSession(target)
 
         let outcome = await store.deleteSession(
             target,
-            from: [target, other],
             focusedSessionId: "session-1"
         ) { _ in }
 
         #expect(outcome.deleted)
+        #expect(store.sessions == [other])
         #expect(outcome.errorMessage == nil)
         #expect(store.sessionId == "session-2")
         #expect(store.cachedMessages(for: "session-1") == nil)

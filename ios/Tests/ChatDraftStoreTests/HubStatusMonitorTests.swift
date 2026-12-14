@@ -48,6 +48,40 @@ struct HubStatusMonitorTests {
     }
 
     @Test
+    func recoveryExpiresAllHistoriesAndRefreshesOnlyTheVisibleChat() {
+        let (monitor, cache, _) = makeMonitor()
+        let visible = cache.getOrCreate("ws-1")
+        let hidden = cache.getOrCreate("ws-2")
+        visible.prepareSessionSwitch("s1")
+        hidden.prepareSessionSwitch("s3")
+        monitor.setViewingWorkspace("ws-1", sessionId: "s1")
+        var refreshes: [String] = []
+        visible.onHistoryRefreshNeeded = { refreshes.append($0) }
+        hidden.onHistoryRefreshNeeded = { refreshes.append($0) }
+        monitor.didChangeConnectionState(.connected)
+        #expect(refreshes.isEmpty)
+
+        visible.applyFetchedHistory([], for: "s1")
+        visible.applyFetchedHistory([], for: "s2")
+        hidden.applyFetchedHistory([], for: "s3")
+        monitor.appDidBecomeInactive()
+        monitor.appDidBecomeActive(returningFromBackground: true)
+        #expect(refreshes == ["s1"])
+        #expect(!visible.isHistoryFresh("s1", within: 300))
+        #expect(!visible.isHistoryFresh("s2", within: 300))
+        #expect(!hidden.isHistoryFresh("s3", within: 300))
+        #expect(!visible.isLoadingHistory(for: "s1"))
+
+        monitor.didChangeConnectionState(.disconnected)
+        monitor.didChangeConnectionState(.connected)
+        #expect(refreshes == ["s1", "s1"])
+        monitor.clearViewingSession(workspaceId: "ws-1", sessionId: "s1")
+        monitor.didChangeConnectionState(.connecting)
+        monitor.didChangeConnectionState(.connected)
+        #expect(refreshes == ["s1", "s1"])
+    }
+
+    @Test
     func syncRemovingWorkspaceClearsWorkspaceStateAndEvictsStore() {
         let (monitor, cache, connection) = makeMonitor()
         _ = cache.getOrCreate("ws-removed")

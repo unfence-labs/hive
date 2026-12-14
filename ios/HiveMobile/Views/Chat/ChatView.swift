@@ -13,8 +13,8 @@ struct ChatView: View {
 
     @State private var timelineExpansion = ConversationTimelineExpansion()
     @State private var draft = ""
-    @State private var isLoading = true
     @State private var showSkeleton = false
+    @State private var showSlowRefresh = false
     @State private var planModeEnabled = false
     @State private var thinkingLevel: ThinkingLevel = .high
     @State private var fastModeEnabled = false
@@ -109,11 +109,19 @@ struct ChatView: View {
     }
 
     private var navigationSubtitle: String {
-        "\(workspace.name) · \(store.branchInfo?.name ?? workspace.branch)"
+        if store.historyLoadFailed(for: session.sessionId), !store.messages.isEmpty {
+            return "Couldn't refresh conversation"
+        }
+        if showSlowRefresh { return "Updating conversation…" }
+        return "\(workspace.name) · \(store.branchInfo?.name ?? workspace.branch)"
     }
 
     private var pendingToolUseIds: Set<String> {
         Set(store.pendingToolInputs.map(\.toolUseId))
+    }
+
+    private var isLoading: Bool {
+        store.isLoadingHistory(for: session.sessionId)
     }
 
     private var readProgress: ChatReadProgress {
@@ -141,7 +149,7 @@ struct ChatView: View {
                             .font(WhisperFont.scaled(14))
                             .foregroundStyle(WhisperColor.textSecondary)
                         Button {
-                            Task { await loadMessages() }
+                            store.onHistoryRefreshNeeded?(session.sessionId)
                         } label: {
                             Label("Retry", systemImage: "arrow.clockwise")
                                 .font(WhisperFont.scaled(13).weight(.semibold))
@@ -302,7 +310,7 @@ struct ChatView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !findOpen {
+            if !findOpen, store.sessionId == session.sessionId {
                 composerStack
             }
         }
@@ -359,6 +367,12 @@ struct ChatView: View {
                 findModel.update(messages: findableMessages, query: findModel.query)
             }
         }
+        .task(id: store.isRefreshingHistory(for: session.sessionId)) {
+            showSlowRefresh = false
+            guard store.isRefreshingHistory(for: session.sessionId) else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { showSlowRefresh = true }
+        }
         .task(id: isLoading) {
             guard isLoading else {
                 showSkeleton = false
@@ -404,9 +418,8 @@ struct ChatView: View {
             }
         }
         .onDisappear {
-            store.isChatVisible = false
             saveCurrentDraft()
-            store.onTurnCompleted = nil
+            store.closeSession(session.sessionId)
             projectStore.statusMonitor.clearViewingSession(workspaceId: workspace.id, sessionId: session.sessionId)
         }
     }
@@ -586,52 +599,23 @@ struct ChatView: View {
     // MARK: - Setup
 
     private func setup() async {
-        store.isChatVisible = true
-        projectStore.statusMonitor.setViewingWorkspace(workspace.id, sessionId: session.sessionId)
+        guard !Task.isCancelled else { return }
         let selectedSessionId = session.sessionId
-
-        // Wire post-turn re-sync: after done/cancelled, re-fetch messages from REST
-        // so client-generated UUIDs are replaced with backend-assigned IDs.
-        store.onTurnCompleted = { [weak store, api, workspace] sessionId in
+        let monitor = projectStore.statusMonitor
+        monitor.setViewingWorkspace(workspace.id, sessionId: selectedSessionId)
+        let switching = store.sessionId != selectedSessionId
+        store.openSession(selectedSessionId) { [weak store, api, workspace] sessionId in
             Task { @MainActor [weak store] in
-                guard let store, store.sessionId == sessionId else { return }
+                guard let store, store.isChatVisible else { return }
                 await store.loadHistoryIfNeeded(for: sessionId) { since in
                     try await api.fetchMessages(workspaceId: workspace.id, sessionId: sessionId, since: since)
                 }
             }
         }
-
-        if store.sessionId == selectedSessionId {
-            store.setFocusedSessionId(selectedSessionId)
-            if projectStore.statusMonitor.isStreaming(workspaceId: workspace.id, sessionId: selectedSessionId) {
-                _ = await store.send?(.switchSession(sessionId: selectedSessionId))
-            }
-        } else {
-            store.prepareSessionSwitch(selectedSessionId)
+        restoreDraft(for: selectedSessionId)
+        if switching || monitor.isStreaming(workspaceId: workspace.id, sessionId: selectedSessionId) {
             _ = await store.send?(.switchSession(sessionId: selectedSessionId))
         }
-        restoreDraft(for: selectedSessionId)
-
-        if selectedModelId.isEmpty {
-            selectedModelId = initialModelId()
-        }
-
-        await loadMessages()
-    }
-
-    private func loadMessages() async {
-        let sessionId = session.sessionId
-        store.setFocusedSessionId(sessionId)
-        // Instant-load: show cached messages immediately (if any) so the bubble
-        // isn't empty while the authoritative REST refetch runs.
-        if store.messages.isEmpty, let cached = store.cachedMessages(for: sessionId), !cached.isEmpty {
-            store.messages = cached
-            isLoading = false
-        }
-        await store.loadHistoryIfNeeded(for: sessionId) { since in
-            try await api.fetchMessages(workspaceId: workspace.id, sessionId: sessionId, since: since)
-        }
-        isLoading = false
     }
 
     // MARK: - Composer Autocomplete
@@ -781,11 +765,7 @@ struct ChatView: View {
                 clientMessageId: localId
             )) ?? false
 
-            if sent {
-                // Bump history token so any in-flight REST fetch won't overwrite the
-                // user_message echo that the backend is about to broadcast.
-                store.bumpHistoryToken(for: targetSessionId)
-            } else {
+            if !sent {
                 store.markSendFailed(localId)
             }
         }

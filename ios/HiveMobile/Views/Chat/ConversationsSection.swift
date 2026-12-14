@@ -35,13 +35,11 @@ struct ConversationsSection<Header: View>: View {
 
     @Environment(ProjectStore.self) private var projectStore
 
-    @State private var sessions: [SessionMetadata] = []
-    @State private var isLoading = true
+    private var sessions: [SessionMetadata] { store.sessions ?? [] }
     @State private var isCreatingSession = false
     @State private var errorMessage: String?
     @State private var actionErrorMessage: String?
     @State private var sessionToDelete: SessionMetadata?
-    @State private var lastRefreshAt = Date.distantPast
 
     private let api = APIClient()
     private var focusedSessionId: String? {
@@ -76,22 +74,6 @@ struct ConversationsSection<Header: View>: View {
             markWorkspaceVisible()
             await refreshContent()
         }
-        .onAppear {
-            markWorkspaceVisible()
-            if !isLoading {
-                Task { await refreshContent() }
-            }
-        }
-        .alert(labels.errorTitle, isPresented: Binding(
-            get: { errorMessage != nil && !sessions.isEmpty },
-            set: { if !$0 { errorMessage = nil } }
-        )) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            if let errorMessage {
-                Text(errorMessage)
-            }
-        }
         .alert(labels.errorTitle, isPresented: Binding(
             get: { actionErrorMessage != nil },
             set: { if !$0 { actionErrorMessage = nil } }
@@ -125,6 +107,15 @@ struct ConversationsSection<Header: View>: View {
                 Text("Conversations")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(WhisperColor.text)
+
+                if errorMessage != nil, !sessions.isEmpty {
+                    Button {
+                        Task { await refreshContent() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .accessibilityLabel("Couldn't refresh conversations. Retry")
+                }
 
                 Text("\(sessions.count)/\(maxSessions)")
                     .font(.caption.monospacedDigit())
@@ -171,10 +162,10 @@ struct ConversationsSection<Header: View>: View {
         .scrollContentBackground(.hidden)
         .refreshable {
             projectStore.statusMonitor.forceRefresh()
-            await refreshContent(force: true)
+            await refreshContent()
         }
         .overlay {
-            if isLoading, sessions.isEmpty {
+            if store.sessions == nil, errorMessage == nil {
                 ListLoadingSkeleton()
             } else if let errorMessage, sessions.isEmpty {
                 ContentUnavailableView {
@@ -182,10 +173,10 @@ struct ConversationsSection<Header: View>: View {
                 } description: {
                     Text(errorMessage)
                 } actions: {
-                    Button("Retry") { Task { await refreshContent(force: true) } }
+                    Button("Retry") { Task { await refreshContent() } }
                         .buttonStyle(.borderedProminent)
                 }
-            } else if !isLoading, sessions.isEmpty {
+            } else if sessions.isEmpty {
                 VStack(spacing: HiveSpacing.sm) {
                     Text(labels.emptyTitle)
                         .font(.headline)
@@ -209,25 +200,17 @@ struct ConversationsSection<Header: View>: View {
         projectStore.statusMonitor.setViewingWorkspace(workspace.id, sessionId: nil)
     }
 
-    private func refreshContent(force: Bool = false) async {
-        if !force, Date().timeIntervalSince(lastRefreshAt) < 0.5 { return }
-        lastRefreshAt = Date()
-        await loadSessions()
-        await onExtraRefresh?()
-    }
-
-    private func loadSessions() async {
+    private func refreshContent() async {
         do {
-            // Terminal sessions are a desktop-only surface; hide them on mobile.
-            sessions = try await api.fetchSessions(workspaceId: workspace.id)
-                .filter { $0.kind != "terminal" }
+            try await store.refreshSessions {
+                try await api.fetchSessions(workspaceId: workspace.id)
+            }
             errorMessage = nil
-        } catch is CancellationError {
-            // View disappeared.
         } catch {
+            guard !Task.isCancelled else { return }
             errorMessage = error.localizedDescription
         }
-        isLoading = false
+        await onExtraRefresh?()
     }
 
     private func createSession() {
@@ -239,7 +222,7 @@ struct ConversationsSection<Header: View>: View {
 
             do {
                 let session = try await api.createSession(workspaceId: workspace.id)
-                sessions.insert(session, at: 0)
+                store.addSession(session)
                 errorMessage = nil
                 navigationPath.append(session)
             } catch is CancellationError {
@@ -256,14 +239,10 @@ struct ConversationsSection<Header: View>: View {
         Task {
             let outcome = await store.deleteSession(
                 session,
-                from: sessions,
                 focusedSessionId: deletedFocusedSessionId
             ) { sessionId in
                 try await api.deleteSession(workspaceId: workspace.id, sessionId: sessionId)
                 ChatDraftStore.shared.remove(workspaceId: workspace.id, sessionId: sessionId)
-            }
-            if outcome.deleted {
-                sessions.removeAll { $0.sessionId == session.sessionId }
             }
             actionErrorMessage = outcome.errorMessage
         }

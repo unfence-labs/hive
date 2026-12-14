@@ -140,7 +140,7 @@ struct HiveApp: App {
             case .inactive:
                 projectStore.statusMonitor.appDidBecomeInactive()
             case .active:
-                projectStore.statusMonitor.appDidBecomeActive()
+                projectStore.statusMonitor.appDidBecomeActive(returningFromBackground: backgroundedAt != nil)
                 if let bg = backgroundedAt {
                     let elapsed = Date().timeIntervalSince(bg)
                     Task { await modelCatalog.load() }
