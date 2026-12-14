@@ -15,6 +15,9 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var isLoading = true
     @State private var showSkeleton = false
+    /// Saved messages are on screen while the latest ones are fetched.
+    @State private var isSyncing = false
+    @State private var showSyncing = false
     @State private var planModeEnabled = false
     @State private var thinkingLevel: ThinkingLevel = .high
     @State private var fastModeEnabled = false
@@ -109,7 +112,18 @@ struct ChatView: View {
     }
 
     private var navigationSubtitle: String {
-        "\(workspace.name) · \(store.branchInfo?.name ?? workspace.branch)"
+        if showSyncing { return "Updating…" }
+        return "\(workspace.name) · \(store.branchInfo?.name ?? workspace.branch)"
+    }
+
+    /// Saved messages are shown but the latest couldn't be fetched while the
+    /// server is reachable. When offline, the app-wide connection banner
+    /// already says so and the fetch retries on reconnect.
+    private var showsSyncFailure: Bool {
+        !isSyncing
+            && !store.messages.isEmpty
+            && store.historyLoadFailed(for: session.sessionId)
+            && projectStore.statusMonitor.connectionState == .connected
     }
 
     private var pendingToolUseIds: Set<String> {
@@ -369,6 +383,21 @@ struct ChatView: View {
                 showSkeleton = true
             }
         }
+        .task(id: isSyncing) {
+            // Same grace delay as the skeleton: a fast sync never flashes it.
+            guard isSyncing else {
+                showSyncing = false
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(300))
+            if !Task.isCancelled {
+                showSyncing = true
+            }
+        }
+        .onChange(of: projectStore.statusMonitor.connectionState) { _, state in
+            guard state == .connected, store.historyLoadFailed(for: session.sessionId) else { return }
+            Task { await loadMessages() }
+        }
         .onChange(of: modelCatalog.isLoaded) {
             if selectedModelId.isEmpty, !modelCatalog.defaultModelId.isEmpty {
                 selectedModelId = initialModelId()
@@ -494,6 +523,10 @@ struct ChatView: View {
                     onDiscard: { store.discardFailedSend(for: failed.sessionId) }
                 )
             }
+            if showsSyncFailure {
+                HistorySyncFailedRow { Task { await loadMessages() } }
+                    .padding(.horizontal, 12)
+            }
             if !suggestions.isEmpty {
                 ComposerSuggestionPanel(suggestions: suggestions, onSelect: acceptSuggestion)
                     .padding(.horizontal, 12)
@@ -601,14 +634,17 @@ struct ChatView: View {
             }
         }
 
+        // The switch only pulls live stream state over the WebSocket; history
+        // comes from REST. Never make history wait on it: right after the app
+        // returns to the foreground the socket is often still reconnecting.
         if store.sessionId == selectedSessionId {
             store.setFocusedSessionId(selectedSessionId)
             if projectStore.statusMonitor.isStreaming(workspaceId: workspace.id, sessionId: selectedSessionId) {
-                _ = await store.send?(.switchSession(sessionId: selectedSessionId))
+                Task { _ = await store.send?(.switchSession(sessionId: selectedSessionId)) }
             }
         } else {
             store.prepareSessionSwitch(selectedSessionId)
-            _ = await store.send?(.switchSession(sessionId: selectedSessionId))
+            Task { _ = await store.send?(.switchSession(sessionId: selectedSessionId)) }
         }
         restoreDraft(for: selectedSessionId)
 
@@ -622,15 +658,15 @@ struct ChatView: View {
     private func loadMessages() async {
         let sessionId = session.sessionId
         store.setFocusedSessionId(sessionId)
-        // Instant-load: show cached messages immediately (if any) so the bubble
-        // isn't empty while the authoritative REST refetch runs.
-        if store.messages.isEmpty, let cached = store.cachedMessages(for: sessionId), !cached.isEmpty {
-            store.messages = cached
-            isLoading = false
-        }
+        // Instant open: show the saved history (memory, else disk) right away;
+        // the fetch below then only pulls what changed since.
+        let showsSavedHistory = await store.restoreCachedHistory(for: sessionId)
+        if showsSavedHistory { isLoading = false }
+        isSyncing = showsSavedHistory
         await store.loadHistoryIfNeeded(for: sessionId) { since in
             try await api.fetchMessages(workspaceId: workspace.id, sessionId: sessionId, since: since)
         }
+        isSyncing = false
         isLoading = false
     }
 
@@ -1161,6 +1197,44 @@ private struct FailedSendRow: View {
                         .stroke(WhisperColor.danger.opacity(0.3), lineWidth: 0.5)
                 )
         )
+    }
+}
+
+/// Saved messages are on screen but the latest ones couldn't be fetched, so a
+/// stale transcript never passes for an up-to-date one. The whole row retries.
+private struct HistorySyncFailedRow: View {
+    let onRetry: () -> Void
+
+    var body: some View {
+        Button(action: onRetry) {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
+                Text("Couldn't load the latest messages")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(WhisperColor.textSecondary)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                Label("Retry", systemImage: "arrow.clockwise")
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(WhisperColor.warningForeground)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(minHeight: 44)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(WhisperColor.warningMuted)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(WhisperColor.warningBorder, lineWidth: 0.5)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Couldn't load the latest messages")
+        .accessibilityHint("Retries loading the conversation.")
     }
 }
 

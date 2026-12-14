@@ -18,7 +18,11 @@ final class ConversationStoreCache {
     /// Called when a new store is created, so HubStatusMonitor can wire the send closure.
     var onStoreCreated: ((String, ConversationStore) -> Void)?
 
-    init() {
+    /// On-disk history snapshots for the current server (nil in tests and previews).
+    @ObservationIgnored private let historyCache: ConversationHistoryDiskCache?
+
+    init(historyCache: ConversationHistoryDiskCache? = nil) {
+        self.historyCache = historyCache
         #if canImport(UIKit)
         NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
@@ -36,15 +40,18 @@ final class ConversationStoreCache {
     /// Returns the cached store or creates a new one.
     func getOrCreate(_ workspaceId: String) -> ConversationStore {
         if let store = stores[workspaceId] { return store }
-        let store = ConversationStore()
+        let store = ConversationStore(
+            persistence: historyCache.map { .init(cache: $0, workspaceId: workspaceId) }
+        )
         stores[workspaceId] = store
         onStoreCreated?(workspaceId, store)
         return store
     }
 
-    /// Removes the store for a workspace (on archive/delete).
+    /// Removes the store and saved history for a workspace (on archive/delete).
     func evict(_ workspaceId: String) {
         stores.removeValue(forKey: workspaceId)
+        historyCache?.removeWorkspace(workspaceId)
     }
 
     /// Removes every conversation associated with the current server.

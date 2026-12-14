@@ -88,7 +88,27 @@ final class ConversationStore {
     /// Provider locked for this session (pushed via WS status events).
     var lockedProvider: String?
 
+    /// Where finalized history is persisted so a conversation opens instantly
+    /// after an app relaunch (nil in tests and previews).
+    struct HistoryPersistence {
+        let cache: ConversationHistoryDiskCache
+        let workspaceId: String
+
+        func save(_ messages: [ChatMessage], sessionId: String) {
+            cache.save(messages, workspaceId: workspaceId, sessionId: sessionId)
+        }
+
+        func load(sessionId: String) async -> [ChatMessage]? {
+            await cache.load(workspaceId: workspaceId, sessionId: sessionId)
+        }
+
+        func remove(sessionId: String) {
+            cache.remove(workspaceId: workspaceId, sessionId: sessionId)
+        }
+    }
+
     private let streamFlushInterval: TimeInterval?
+    @ObservationIgnored private let persistence: HistoryPersistence?
     @ObservationIgnored private var pendingTimelineTextBySession: [String: [String: String]] = [:]
     @ObservationIgnored private var pendingTextBySession: [String: String] = [:]
     // Latest parsed thoughts per reasoning block, coalesced while buffered so a
@@ -97,8 +117,9 @@ final class ConversationStore {
     @ObservationIgnored private var flushTask: Task<Void, Never>?
 
     /// `nil` disables the scheduled auto-flush (tests flush manually).
-    init(streamFlushInterval: TimeInterval? = 0.05) {
+    init(streamFlushInterval: TimeInterval? = 0.05, persistence: HistoryPersistence? = nil) {
         self.streamFlushInterval = streamFlushInterval
+        self.persistence = persistence
     }
 
     // MARK: - Computed
@@ -512,6 +533,32 @@ final class ConversationStore {
         messagesBySession[sessionId]
     }
 
+    /// Display the focused session's last known history without a network
+    /// round trip: what is already in memory, else the on-disk snapshot.
+    /// Returns whether the session has messages on screen.
+    ///
+    /// A disk snapshot becomes the `since` base, so the next fetch only pulls
+    /// what changed. It never derives pending questions: the snapshot may be
+    /// stale, and the fetch that follows reconciles them.
+    func restoreCachedHistory(for sessionId: String) async -> Bool {
+        guard self.sessionId == sessionId else { return false }
+        if messages.isEmpty, let cached = messagesBySession[sessionId] {
+            messages = cached
+        }
+        if !messages.isEmpty { return true }
+        guard let snapshot = await persistence?.load(sessionId: sessionId), !snapshot.isEmpty
+        else { return false }
+        // A fetch may have landed while the disk was read; it wins.
+        guard serverHistory[sessionId] == nil else {
+            return self.sessionId == sessionId && !messages.isEmpty
+        }
+        serverHistory[sessionId] = snapshot
+        cacheMessages(snapshot, for: sessionId)
+        guard self.sessionId == sessionId else { return false }
+        if messages.isEmpty { messages = snapshot }
+        return true
+    }
+
     /// Apply finalized history fetched from REST (or, defensively, a WS `history`
     /// event) for a session. Caches it for instant switch-back, and — if the
     /// session is currently active — applies it to `messages` and reconciles any
@@ -524,6 +571,7 @@ final class ConversationStore {
         serverHistory[sessionId] = msgs
         cacheMessages(msgs, for: sessionId)
         lastHistoryFetchAt[sessionId] = Date()
+        persistence?.save(msgs, sessionId: sessionId)
 
         guard sessionId == self.sessionId else { return }
 
@@ -779,6 +827,7 @@ final class ConversationStore {
         historyLoadFailedSessionIds.remove(removedSessionId)
         messagesBySession.removeValue(forKey: removedSessionId)
         serverHistory.removeValue(forKey: removedSessionId)
+        persistence?.remove(sessionId: removedSessionId)
         lastHistoryFetchAt.removeValue(forKey: removedSessionId)
         cacheOrder.removeAll { $0 == removedSessionId }
 
