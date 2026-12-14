@@ -441,8 +441,15 @@ final class HubStatusMonitor {
         }
     }
 
+    /// The Hub sorts on these dates and stays alive under every pushed screen,
+    /// while a running agent marks activity on each tool event. Marks closer
+    /// than this to the current one are dropped, so the Hub re-sorts at most
+    /// once per interval per workspace instead of on every event.
+    static let activityMarkInterval: TimeInterval = 2
+
     private func markActivity(for workspaceId: String, at date: Date = Date()) {
-        if let current = workspaceLastActivityAt[workspaceId], current >= date {
+        if let current = workspaceLastActivityAt[workspaceId],
+           date.timeIntervalSince(current) < Self.activityMarkInterval {
             return
         }
         workspaceLastActivityAt[workspaceId] = date

@@ -24,6 +24,8 @@ struct ChatView: View {
     @State private var outputStyle: OutputStyle = .default
     @State private var selectedModelId: String = ""
     @State private var draftAttachments: [ImageAttachment] = []
+    @State private var transcriptWindow = TranscriptWindow()
+    @State private var pendingWindowScroll: TranscriptWindowScroll?
     @State private var isNearScrollBottom = true
     @State private var isTouchingTranscript = false
     @State private var showQuestionSheet = false
@@ -147,7 +149,7 @@ struct ChatView: View {
                 } else {
                     Spacer()
                 }
-            } else if store.messages.isEmpty && streamingMessage == nil && !store.isStreaming {
+            } else if store.messages.isEmpty && !store.isStreaming && store.streamingBubbleMessage == nil {
                 Spacer()
                 if store.historyLoadFailed(for: session.sessionId) {
                     VStack(spacing: 12) {
@@ -206,27 +208,25 @@ struct ChatView: View {
                                 transcriptScroller.collectionView = collectionView
                             }
                         )
+                        .background(
+                            TranscriptBottomFollower(store: store) {
+                                scrollToBottomIfNeeded(proxy)
+                            }
+                        )
                         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                             scrollToBottomIfNeeded(proxy)
                         }
-                        .onChange(of: store.messages.count) {
-                            scrollToBottomIfNeeded(proxy)
-                        }
-                        .onChange(of: store.currentText) {
-                            scrollToBottomIfNeeded(proxy)
-                        }
-                        .onChange(of: store.reasoningSegments) {
-                            scrollToBottomIfNeeded(proxy)
-                        }
-                        .onChange(of: store.activeToolCalls.count) {
-                            scrollToBottomIfNeeded(proxy)
-                        }
-                        .onChange(of: store.activeAgentActivities.count) {
-                            scrollToBottomIfNeeded(proxy)
-                        }
-                        .onChange(of: store.isStreaming) { _, isStreaming in
-                            if isStreaming {
-                                scrollToBottomIfNeeded(proxy)
+                        .onChange(of: transcriptWindow) {
+                            // Runs once the List has the rows the window just grew by.
+                            guard let scroll = pendingWindowScroll else { return }
+                            pendingWindowScroll = nil
+                            switch scroll {
+                            case .keepOnTop(let messageId):
+                                proxy.scrollTo(messageId, anchor: .top)
+                            case .bottom:
+                                scrollToBottom(proxy, force: true)
+                            case .findMatch(let match):
+                                scrollToRenderedFindMatch(match, proxy: proxy)
                             }
                         }
                         .onChange(of: findModel.activeMatch) { _, match in
@@ -331,7 +331,8 @@ struct ChatView: View {
                     findModel.update(messages: findableMessages, query: findQuery)
                 }
             }
-            .onChange(of: store.messages) {
+            .onChange(of: store.messages) { old, new in
+                transcriptWindow.messagesChanged(from: old, to: new)
                 if findOpen, !findModel.query.isEmpty {
                     findModel.update(messages: findableMessages, query: findModel.query)
                 }
@@ -396,38 +397,49 @@ struct ChatView: View {
         message.role != .user || message.content != "Question dismissed."
     }
 
+    /// The rendered page(s) of the transcript, filtered before the `ForEach`:
+    /// a List whose `ForEach` yields a variable number of rows per element
+    /// has to build every row to count them.
+    private var renderedMessages: [ChatMessage] {
+        transcriptWindow.rendered(store.messages).filter(showsMessage)
+    }
+
+    private var hasEarlierMessages: Bool {
+        transcriptWindow.hiddenCount(of: store.messages) > 0
+    }
+
     private var transcriptList: some View {
         List {
-            ForEach(store.messages) { message in
-                if showsMessage(message) {
-                    MessageBubble(
-                        message: message,
-                        pendingToolUseIds: pendingToolUseIds,
-                        dismissedToolCallIds: store.dismissedToolCallIds,
-                        sendState: store.sendState(for: message.id),
-                        findHighlight: findOpen ? findModel.highlight(for: message.id) : nil,
-                        onRetrySend: { Task { await store.retryOptimisticSend(message.id) } },
-                        onDiscardSend: { store.discardOptimisticSend(message.id) }
-                    )
-                    .equatable()
-                    .environment(\.timelineExpansion, timelineExpansion)
-                    .id(message.id)
+            if hasEarlierMessages {
+                EarlierMessagesRow(onLoad: loadEarlierMessages)
+                    .onAppear {
+                        // Find navigation scrolls on its own; don't pull it away.
+                        if !findOpen { loadEarlierMessages() }
+                    }
                     .chatTranscriptRow()
-                }
             }
 
-            if let message = streamingMessage {
+            ForEach(renderedMessages) { message in
                 MessageBubble(
                     message: message,
-                    isStreaming: store.isStreaming,
                     pendingToolUseIds: pendingToolUseIds,
-                    dismissedToolCallIds: store.dismissedToolCallIds
+                    dismissedToolCallIds: store.dismissedToolCallIds,
+                    sendState: store.sendState(for: message.id),
+                    findHighlight: findOpen ? findModel.highlight(for: message.id) : nil,
+                    onRetrySend: { Task { await store.retryOptimisticSend(message.id) } },
+                    onDiscardSend: { store.discardOptimisticSend(message.id) }
                 )
                 .equatable()
                 .environment(\.timelineExpansion, timelineExpansion)
                 .id(message.id)
                 .chatTranscriptRow()
             }
+
+            StreamingMessageRow(
+                store: store,
+                pendingToolUseIds: pendingToolUseIds,
+                timelineExpansion: timelineExpansion
+            )
 
             if store.isStreaming {
                 streamingActivityRow
@@ -475,14 +487,28 @@ struct ChatView: View {
     /// collection view); SwiftUI's animated `scrollTo` stutters on rows whose
     /// heights are still estimated.
     private func scrollToFindMatch(_ match: ConversationFindMatch, proxy: ScrollViewProxy) {
-        let displayed = store.messages.filter { showsMessage($0) }
-        guard let row = displayed.firstIndex(where: { $0.id == match.messageId }) else { return }
+        // A match in a page not rendered yet: render down to it, then scroll
+        // once the List has the row.
+        if let index = store.messages.firstIndex(where: { $0.id == match.messageId }),
+           index < transcriptWindow.hiddenCount(of: store.messages) {
+            pendingWindowScroll = .findMatch(match)
+            transcriptWindow.reveal(index: index, in: store.messages)
+            return
+        }
+        scrollToRenderedFindMatch(match, proxy: proxy)
+    }
+
+    private func scrollToRenderedFindMatch(_ match: ConversationFindMatch, proxy: ScrollViewProxy) {
+        let displayed = renderedMessages
+        guard let index = displayed.firstIndex(where: { $0.id == match.messageId }) else { return }
+        let leadingRows = hasEarlierMessages ? 1 : 0
+        let row = leadingRows + index
 
         let length = max(1, findModel.searchableLength(of: match.messageId) ?? 1)
         let ratio = min(0.85, max(0.15, Double(match.range.lowerBound) / Double(length)))
 
-        var expectedRows = displayed.count + 1
-        if streamingMessage != nil { expectedRows += 1 }
+        var expectedRows = leadingRows + displayed.count + 1
+        if store.streamingBubbleMessage != nil { expectedRows += 1 }
         if store.isStreaming { expectedRows += 1 }
 
         if transcriptScroller.scrollToItem(row, expectedItemCount: expectedRows, anchorRatio: ratio) {
@@ -563,33 +589,6 @@ struct ChatView: View {
     // MARK: - Streaming Activity
 
     private static let scrollBottomTolerance: CGFloat = 96
-
-    private var streamingMessage: ChatMessage? {
-        // Keep a completed timeline visible while idle status is reconciled with REST.
-        guard store.isStreaming || store.timeline != nil else { return nil }
-        if let messageId = store.streamingMessageId, store.messages.contains(where: { $0.id == messageId }) {
-            return nil
-        }
-        let hasContent = !store.currentText.isEmpty
-            || !store.reasoningSegments.isEmpty || !store.activeToolCalls.isEmpty
-            || !store.activeAgentActivities.isEmpty
-        guard hasContent else { return nil }
-
-        return ChatMessage(
-            id: store.streamingMessageId ?? "streaming",
-            sessionId: store.sessionId ?? "",
-            role: .assistant,
-            content: store.currentText,
-            images: nil,
-            toolCalls: store.activeToolCalls.isEmpty ? nil : store.activeToolCalls,
-            agentActivities: store.activeAgentActivities.isEmpty ? nil : store.activeAgentActivities,
-            reasoningSegments: store.reasoningSegments.isEmpty ? nil : store.reasoningSegments,
-            timeline: store.timeline,
-            timestamp: store.streamingStartedAt.map(ConversationStore.timestamp(from:)) ?? "",
-            cancelled: nil,
-            durationMs: nil
-        )
-    }
 
     private var streamingActivityRow: some View {
         TimelineView(.periodic(from: .now, by: 0.1)) { timeline in
@@ -913,6 +912,15 @@ struct ChatView: View {
         proxy.scrollTo(bottomAnchorID, anchor: .bottom)
     }
 
+    /// Render the previous page above the current one. The message that was
+    /// on top stays in place (rows were inserted above it), or the bottom
+    /// does when the whole transcript fit on screen.
+    private func loadEarlierMessages() {
+        guard hasEarlierMessages, let topMessageId = renderedMessages.first?.id else { return }
+        pendingWindowScroll = isNearScrollBottom ? .bottom : .keepOnTop(topMessageId)
+        transcriptWindow.loadEarlier()
+    }
+
     private func formatStreamingElapsed(at date: Date) -> String {
         guard let startedAt = store.streamingStartedAt else {
             return "0.0s"
@@ -1229,6 +1237,107 @@ private struct HistorySyncFailedRow: View {
 private extension ChatDraftStore.Attachment {
     init(_ image: ImageAttachment) {
         self.init(name: image.name, mediaType: image.mediaType, dataUrl: image.dataUrl)
+    }
+}
+
+// MARK: - Streaming Isolation
+
+// A streaming flush rewrites the stream's text, timeline and reasoning every
+// 50 ms. Only the views below read those, so a flush re-renders the live
+// bubble and the scroll follower, never ChatView (composer included) or the
+// finalized transcript.
+
+private extension ConversationStore {
+    /// The in-progress assistant turn as a message, while it has content and
+    /// its finalized copy isn't in the transcript yet.
+    var streamingBubbleMessage: ChatMessage? {
+        // Keep a completed timeline visible while idle status is reconciled with REST.
+        guard isStreaming || timeline != nil else { return nil }
+        if let messageId = streamingMessageId, messages.contains(where: { $0.id == messageId }) {
+            return nil
+        }
+        let hasContent = !currentText.isEmpty
+            || !reasoningSegments.isEmpty || !activeToolCalls.isEmpty
+            || !activeAgentActivities.isEmpty
+        guard hasContent else { return nil }
+
+        return ChatMessage(
+            id: streamingMessageId ?? "streaming",
+            sessionId: sessionId ?? "",
+            role: .assistant,
+            content: currentText,
+            images: nil,
+            toolCalls: activeToolCalls.isEmpty ? nil : activeToolCalls,
+            agentActivities: activeAgentActivities.isEmpty ? nil : activeAgentActivities,
+            reasoningSegments: reasoningSegments.isEmpty ? nil : reasoningSegments,
+            timeline: timeline,
+            timestamp: streamingStartedAt.map(ConversationStore.timestamp(from:)) ?? "",
+            cancelled: nil,
+            durationMs: nil
+        )
+    }
+}
+
+private struct StreamingMessageRow: View {
+    let store: ConversationStore
+    let pendingToolUseIds: Set<String>
+    let timelineExpansion: ConversationTimelineExpansion
+
+    var body: some View {
+        if let message = store.streamingBubbleMessage {
+            MessageBubble(
+                message: message,
+                isStreaming: store.isStreaming,
+                pendingToolUseIds: pendingToolUseIds,
+                dismissedToolCallIds: store.dismissedToolCallIds
+            )
+            .equatable()
+            .environment(\.timelineExpansion, timelineExpansion)
+            .id(message.id)
+            .chatTranscriptRow()
+        }
+    }
+}
+
+/// Follows the transcript to the bottom while it grows.
+private struct TranscriptBottomFollower: View {
+    let store: ConversationStore
+    let follow: () -> Void
+
+    var body: some View {
+        Color.clear
+            .onChange(of: store.messages.count) { follow() }
+            .onChange(of: store.currentText) { follow() }
+            .onChange(of: store.reasoningSegments) { follow() }
+            .onChange(of: store.activeToolCalls.count) { follow() }
+            .onChange(of: store.activeAgentActivities.count) { follow() }
+            .onChange(of: store.isStreaming) { _, isStreaming in
+                if isStreaming { follow() }
+            }
+    }
+}
+
+/// Where to scroll once the List renders a grown transcript window.
+private enum TranscriptWindowScroll {
+    case keepOnTop(String)
+    case bottom
+    case findMatch(ConversationFindMatch)
+}
+
+/// Top row of a windowed transcript: scrolling to it, or tapping it, renders
+/// the previous page.
+private struct EarlierMessagesRow: View {
+    let onLoad: () -> Void
+
+    var body: some View {
+        Button(action: onLoad) {
+            Label("Earlier messages", systemImage: "arrow.up")
+                .font(WhisperFont.scaled(12).weight(.medium))
+                .foregroundStyle(WhisperColor.textMuted)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, HiveSpacing.sm)
+        }
+        .buttonStyle(.plain)
     }
 }
 

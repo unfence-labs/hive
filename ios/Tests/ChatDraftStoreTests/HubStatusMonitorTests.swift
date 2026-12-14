@@ -444,4 +444,31 @@ struct HubStatusMonitorTests {
         await Task.yield()
         #expect(connection.sentMessages.count == 2)
     }
+
+    @Test
+    func activityMarksWithinTheIntervalAreDropped() {
+        let (monitor, _, _) = makeMonitor()
+        func workspace(lastActivityAt: String) -> Workspace {
+            Workspace(
+                id: "ws-1",
+                name: "warsaw",
+                branch: "main",
+                status: .idle,
+                createdAt: "2026-01-01T00:00:00Z",
+                lastActivityAt: lastActivityAt,
+                activeSessionId: nil,
+                projectName: "hive",
+                defaultBranch: "main"
+            )
+        }
+
+        monitor.seedLastActivityDates(from: [workspace(lastActivityAt: "2026-01-01T00:00:00Z")])
+        let first = monitor.lastActivityDate(for: "ws-1")
+
+        monitor.seedLastActivityDates(from: [workspace(lastActivityAt: "2026-01-01T00:00:01Z")])
+        #expect(monitor.lastActivityDate(for: "ws-1") == first)
+
+        monitor.seedLastActivityDates(from: [workspace(lastActivityAt: "2026-01-01T00:00:05Z")])
+        #expect(monitor.lastActivityDate(for: "ws-1") == first.map { $0.addingTimeInterval(5) })
+    }
 }
