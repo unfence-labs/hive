@@ -62,18 +62,6 @@ struct TranscriptWindowTests {
     }
 
     @Test
-    func loadEarlierAddsAPageAndStopsAtTheFirstMessage() {
-        let history = messages(1...120)
-        var window = TranscriptWindow()
-
-        window.loadEarlier(in: history)
-        #expect(window.rendered(history).first?.id == "m21")
-
-        window.loadEarlier(in: history)
-        #expect(window.rendered(history).first?.id == "m1")
-    }
-
-    @Test
     func revealExtendsTheWindowUpToTheMessage() {
         let history = messages(1...300)
         var window = TranscriptWindow()

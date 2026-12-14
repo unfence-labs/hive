@@ -2,7 +2,8 @@ import Foundation
 
 /// The part of a conversation the chat transcript renders, so opening or
 /// re-rendering a long conversation costs one page of rows instead of the
-/// whole history. Older pages load from the top on demand.
+/// whole history. Scrolling to the top renders the rest at once: each load
+/// stops the scroll's momentum, so it happens once, not page after page.
 ///
 /// Until it is pinned, the window follows the last page, so a large delta
 /// behind a stale snapshot still opens on one page. Once pinned (the user
@@ -32,11 +33,6 @@ struct TranscriptWindow: Equatable {
     mutating func pin(in messages: [ChatMessage]) {
         guard !messages.isEmpty else { return }
         startId = messages[startIndex(in: messages)].id
-    }
-
-    mutating func loadEarlier(in messages: [ChatMessage]) {
-        guard !messages.isEmpty else { return }
-        startId = messages[max(0, startIndex(in: messages) - Self.pageSize)].id
     }
 
     /// Extend the window up to `messages[index]`, or just pin it when that
