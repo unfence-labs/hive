@@ -15,6 +15,9 @@ struct ChatView: View {
     @State private var draft = ""
     @State private var isLoading = true
     @State private var showSkeleton = false
+    /// Saved messages are on screen while the latest ones are fetched.
+    @State private var isSyncing = false
+    @State private var showSyncing = false
     @State private var planModeEnabled = false
     @State private var thinkingLevel: ThinkingLevel = .high
     @State private var fastModeEnabled = false
@@ -109,7 +112,18 @@ struct ChatView: View {
     }
 
     private var navigationSubtitle: String {
-        "\(workspace.name) · \(store.branchInfo?.name ?? workspace.branch)"
+        if showSyncing { return "Updating…" }
+        return "\(workspace.name) · \(store.branchInfo?.name ?? workspace.branch)"
+    }
+
+    /// Saved messages are shown but the latest couldn't be fetched while the
+    /// server is reachable. When offline, the app-wide connection banner
+    /// already says so and the fetch retries on reconnect.
+    private var showsSyncFailure: Bool {
+        !isSyncing
+            && !store.messages.isEmpty
+            && store.historyLoadFailed(for: session.sessionId)
+            && projectStore.statusMonitor.connectionState == .connected
     }
 
     private var pendingToolUseIds: Set<String> {
@@ -125,7 +139,7 @@ struct ChatView: View {
         )
     }
 
-    var body: some View {
+    private var chatScreen: some View {
         VStack(spacing: 0) {
             if isLoading {
                 if showSkeleton {
@@ -162,104 +176,63 @@ struct ChatView: View {
                 Spacer()
             } else {
                 ScrollViewReader { proxy in
-                    List {
-                        ForEach(store.messages) { message in
-                            if !(message.role == .user && message.content == "Question dismissed.") {
-                                MessageBubble(
-                                    message: message,
-                                    pendingToolUseIds: pendingToolUseIds,
-                                    dismissedToolCallIds: store.dismissedToolCallIds,
-                                    sendState: store.sendState(for: message.id),
-                                    findHighlight: findOpen ? findModel.highlight(for: message.id) : nil,
-                                    onRetrySend: { Task { await store.retryOptimisticSend(message.id) } },
-                                    onDiscardSend: { store.discardOptimisticSend(message.id) }
-                                )
-                                .equatable()
-                                .environment(\.timelineExpansion, timelineExpansion)
-                                .id(message.id)
-                                .chatTranscriptRow()
+                    transcriptList
+                        .listStyle(.plain)
+                        .environment(\.defaultMinListRowHeight, 0)
+                        .scrollContentBackground(.hidden)
+                        .defaultScrollAnchor(.bottom, for: .initialOffset)
+                        .defaultScrollAnchor(.topLeading, for: .alignment)
+                        .scrollDismissesKeyboard(.interactively)
+                        .onAppear {
+                            scrollToBottom(proxy, force: true)
+                        }
+                        .onScrollGeometryChange(for: Bool.self) { geometry in
+                            geometry.contentSize.height - geometry.visibleRect.maxY < Self.scrollBottomTolerance
+                        } action: { _, isNearBottom in
+                            isNearScrollBottom = isNearBottom
+                        }
+                        .background(
+                            // A finger on the transcript pauses auto-scroll AND the
+                            // streaming delta flush: any transcript movement (our
+                            // scrollTo or the List's own bottom-anchoring on content
+                            // growth) cancels the long-press copy interaction while
+                            // streaming. SwiftUI gestures on a List never fire for
+                            // stationary touches, so this observes at the UIKit level.
+                            TranscriptTouchProbe { touching in
+                                isTouchingTranscript = touching
+                                store.setStreamingUIHold(touching)
+                                if touching { transcriptScroller.cancelScroll() }
+                            } onCollectionView: { collectionView in
+                                transcriptScroller.collectionView = collectionView
                             }
-                        }
-
-                        if let message = streamingMessage {
-                            MessageBubble(
-                                message: message,
-                                isStreaming: store.isStreaming,
-                                pendingToolUseIds: pendingToolUseIds,
-                                dismissedToolCallIds: store.dismissedToolCallIds
-                            )
-                            .equatable()
-                            .environment(\.timelineExpansion, timelineExpansion)
-                            .id(message.id)
-                            .chatTranscriptRow()
-                        }
-
-                        if store.isStreaming {
-                            streamingActivityRow
-                                .chatTranscriptRow()
-                        }
-
-                        Color.clear
-                            .frame(height: 1)
-                            .id(bottomAnchorID)
-                            .chatTranscriptAnchorRow()
-                    }
-                    .listStyle(.plain)
-                    .environment(\.defaultMinListRowHeight, 0)
-                    .scrollContentBackground(.hidden)
-                    .defaultScrollAnchor(.bottom, for: .initialOffset)
-                    .defaultScrollAnchor(.topLeading, for: .alignment)
-                    .scrollDismissesKeyboard(.interactively)
-                    .onAppear {
-                        scrollToBottom(proxy, force: true)
-                    }
-                    .onScrollGeometryChange(for: Bool.self) { geometry in
-                        geometry.contentSize.height - geometry.visibleRect.maxY < Self.scrollBottomTolerance
-                    } action: { _, isNearBottom in
-                        isNearScrollBottom = isNearBottom
-                    }
-                    .background(
-                        // A finger on the transcript pauses auto-scroll AND the
-                        // streaming delta flush: any transcript movement (our
-                        // scrollTo or the List's own bottom-anchoring on content
-                        // growth) cancels the long-press copy interaction while
-                        // streaming. SwiftUI gestures on a List never fire for
-                        // stationary touches, so this observes at the UIKit level.
-                        TranscriptTouchProbe { touching in
-                            isTouchingTranscript = touching
-                            store.setStreamingUIHold(touching)
-                            if touching { transcriptScroller.cancelScroll() }
-                        } onCollectionView: { collectionView in
-                            transcriptScroller.collectionView = collectionView
-                        }
-                    )
-                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-                        scrollToBottomIfNeeded(proxy)
-                    }
-                    .onChange(of: store.messages.count) {
-                        scrollToBottomIfNeeded(proxy)
-                    }
-                    .onChange(of: store.currentText) {
-                        scrollToBottomIfNeeded(proxy)
-                    }
-                    .onChange(of: store.reasoningSegments) {
-                        scrollToBottomIfNeeded(proxy)
-                    }
-                    .onChange(of: store.activeToolCalls.count) {
-                        scrollToBottomIfNeeded(proxy)
-                    }
-                    .onChange(of: store.activeAgentActivities.count) {
-                        scrollToBottomIfNeeded(proxy)
-                    }
-                    .onChange(of: store.isStreaming) { _, isStreaming in
-                        if isStreaming {
+                        )
+                        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                             scrollToBottomIfNeeded(proxy)
                         }
-                    }
-                    .onChange(of: findModel.activeMatch) { _, match in
-                        guard findOpen, let match else { return }
-                        scrollToFindMatch(match, proxy: proxy)
-                    }
+                        .onChange(of: store.messages.count) {
+                            scrollToBottomIfNeeded(proxy)
+                        }
+                        .onChange(of: store.currentText) {
+                            scrollToBottomIfNeeded(proxy)
+                        }
+                        .onChange(of: store.reasoningSegments) {
+                            scrollToBottomIfNeeded(proxy)
+                        }
+                        .onChange(of: store.activeToolCalls.count) {
+                            scrollToBottomIfNeeded(proxy)
+                        }
+                        .onChange(of: store.activeAgentActivities.count) {
+                            scrollToBottomIfNeeded(proxy)
+                        }
+                        .onChange(of: store.isStreaming) { _, isStreaming in
+                            if isStreaming {
+                                scrollToBottomIfNeeded(proxy)
+                            }
+                        }
+                        .onChange(of: findModel.activeMatch) { _, match in
+                            guard findOpen, let match else { return }
+                            scrollToFindMatch(match, proxy: proxy)
+                        }
                 }
             }
 
@@ -335,79 +308,136 @@ struct ChatView: View {
                 showQuestionSheet = false
             }
         }
-        .task { await setup() }
-        .task { await modelCatalog.loadIfNeeded() }
-        .task(id: readProgress) {
-            guard readProgress.isReady else { return }
-            await Task.yield()
-            guard !Task.isCancelled else { return }
-            projectStore.statusMonitor.updateRenderedAssistantCount(
-                workspaceId: workspace.id,
-                sessionId: session.sessionId,
-                count: readProgress.assistantMessageCount
-            )
-        }
-        .task(id: findQuery) {
-            guard findOpen else { return }
-            try? await Task.sleep(for: .milliseconds(200))
-            if !Task.isCancelled {
-                findModel.update(messages: findableMessages, query: findQuery)
+    }
+
+    var body: some View {
+        chatScreen
+            .task { await setup() }
+            .task { await modelCatalog.loadIfNeeded() }
+            .task(id: readProgress) {
+                guard readProgress.isReady else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                projectStore.statusMonitor.updateRenderedAssistantCount(
+                    workspaceId: workspace.id,
+                    sessionId: session.sessionId,
+                    count: readProgress.assistantMessageCount
+                )
             }
-        }
-        .onChange(of: store.messages) {
-            if findOpen, !findModel.query.isEmpty {
-                findModel.update(messages: findableMessages, query: findModel.query)
+            .task(id: findQuery) {
+                guard findOpen else { return }
+                try? await Task.sleep(for: .milliseconds(200))
+                if !Task.isCancelled {
+                    findModel.update(messages: findableMessages, query: findQuery)
+                }
             }
-        }
-        .task(id: isLoading) {
-            guard isLoading else {
-                showSkeleton = false
-                return
+            .onChange(of: store.messages) {
+                if findOpen, !findModel.query.isEmpty {
+                    findModel.update(messages: findableMessages, query: findModel.query)
+                }
             }
-            try? await Task.sleep(for: .milliseconds(300))
-            if !Task.isCancelled {
-                showSkeleton = true
+            .onChange(of: store.hasUserMessage) { _, hasUserMessage in
+                if hasUserMessage, let seed = session.draftPrompt, draft == seed {
+                    draft = ""
+                }
             }
-        }
-        .onChange(of: modelCatalog.isLoaded) {
-            if selectedModelId.isEmpty, !modelCatalog.defaultModelId.isEmpty {
-                selectedModelId = initialModelId()
+            .task(id: isLoading) { await raiseAfterGraceDelay(isLoading, $showSkeleton) }
+            .task(id: isSyncing) { await raiseAfterGraceDelay(isSyncing, $showSyncing) }
+            .onChange(of: projectStore.statusMonitor.connectionState) { _, state in
+                // Only the chat on screen retries.
+                guard state == .connected,
+                      projectStore.statusMonitor.viewingSessionId == session.sessionId,
+                      store.historyLoadFailed(for: session.sessionId) else { return }
+                Task { await loadMessages() }
             }
-        }
-        .onChange(of: selectedModelId) {
-            guard !isOutputStyleLocked else { return }
-            outputStyle = effectiveOutputStyle ?? .default
-        }
-        .onChange(of: store.agentPlanMode) { _, active in
-            if let active {
-                planModeEnabled = active
+            .onChange(of: modelCatalog.isLoaded) {
+                if selectedModelId.isEmpty, !modelCatalog.defaultModelId.isEmpty {
+                    selectedModelId = initialModelId()
+                }
             }
-        }
-        .onChange(of: draft) {
-            handleDraftChange()
-        }
-        .onChange(of: store.diffStats) {
-            guard completionFiles != nil else { return }
-            completionFiles = nil
-            preparedFileCandidates = nil
-            if activeAutocomplete?.trigger == .file {
-                loadFileCompletionsIfNeeded()
+            .onChange(of: selectedModelId) {
+                guard !isOutputStyleLocked else { return }
+                outputStyle = effectiveOutputStyle ?? .default
             }
-        }
-        .onChange(of: lockedProvider) { _, newProvider in
-            guard let newProvider, !selectedModelId.isEmpty else { return }
-            let currentProvider = selectedModelId.split(separator: ":").first.map(String.init) ?? ""
-            if currentProvider != newProvider {
-                let fallback = modelCatalog.models.first { $0.provider == newProvider && $0.isDefault == true }
-                    ?? modelCatalog.models.first { $0.provider == newProvider }
-                if let fallback { selectedModelId = fallback.id }
+            .onChange(of: store.agentPlanMode) { _, active in
+                if let active {
+                    planModeEnabled = active
+                }
             }
-        }
-        .onDisappear {
-            store.isChatVisible = false
-            saveCurrentDraft()
-            store.onTurnCompleted = nil
-            projectStore.statusMonitor.clearViewingSession(workspaceId: workspace.id, sessionId: session.sessionId)
+            .onChange(of: draft) {
+                handleDraftChange()
+            }
+            .onChange(of: store.diffStats) {
+                guard completionFiles != nil else { return }
+                completionFiles = nil
+                preparedFileCandidates = nil
+                if activeAutocomplete?.trigger == .file {
+                    loadFileCompletionsIfNeeded()
+                }
+            }
+            .onChange(of: lockedProvider) { _, newProvider in
+                guard let newProvider, !selectedModelId.isEmpty else { return }
+                let currentProvider = selectedModelId.split(separator: ":").first.map(String.init) ?? ""
+                if currentProvider != newProvider {
+                    let fallback = modelCatalog.models.first { $0.provider == newProvider && $0.isDefault == true }
+                        ?? modelCatalog.models.first { $0.provider == newProvider }
+                    if let fallback { selectedModelId = fallback.id }
+                }
+            }
+            .onDisappear {
+                store.isChatVisible = false
+                saveCurrentDraft()
+                store.onTurnCompleted = nil
+                projectStore.statusMonitor.clearViewingSession(workspaceId: workspace.id, sessionId: session.sessionId)
+            }
+    }
+
+    private func showsMessage(_ message: ChatMessage) -> Bool {
+        message.role != .user || message.content != "Question dismissed."
+    }
+
+    private var transcriptList: some View {
+        List {
+            ForEach(store.messages) { message in
+                if showsMessage(message) {
+                    MessageBubble(
+                        message: message,
+                        pendingToolUseIds: pendingToolUseIds,
+                        dismissedToolCallIds: store.dismissedToolCallIds,
+                        sendState: store.sendState(for: message.id),
+                        findHighlight: findOpen ? findModel.highlight(for: message.id) : nil,
+                        onRetrySend: { Task { await store.retryOptimisticSend(message.id) } },
+                        onDiscardSend: { store.discardOptimisticSend(message.id) }
+                    )
+                    .equatable()
+                    .environment(\.timelineExpansion, timelineExpansion)
+                    .id(message.id)
+                    .chatTranscriptRow()
+                }
+            }
+
+            if let message = streamingMessage {
+                MessageBubble(
+                    message: message,
+                    isStreaming: store.isStreaming,
+                    pendingToolUseIds: pendingToolUseIds,
+                    dismissedToolCallIds: store.dismissedToolCallIds
+                )
+                .equatable()
+                .environment(\.timelineExpansion, timelineExpansion)
+                .id(message.id)
+                .chatTranscriptRow()
+            }
+
+            if store.isStreaming {
+                streamingActivityRow
+                    .chatTranscriptRow()
+            }
+
+            Color.clear
+                .frame(height: 1)
+                .id(bottomAnchorID)
+                .chatTranscriptAnchorRow()
         }
     }
 
@@ -415,7 +445,7 @@ struct ChatView: View {
 
     private var findableMessages: [FindableMessage] {
         store.messages.compactMap { message in
-            if message.role == .user && message.content == "Question dismissed." { return nil }
+            guard showsMessage(message) else { return nil }
             if message.role == .assistant, message.timeline != nil {
                 return FindableMessage(id: message.id, content: message.timelineSearchableText, rendersMarkdown: false)
             }
@@ -445,7 +475,7 @@ struct ChatView: View {
     /// collection view); SwiftUI's animated `scrollTo` stutters on rows whose
     /// heights are still estimated.
     private func scrollToFindMatch(_ match: ConversationFindMatch, proxy: ScrollViewProxy) {
-        let displayed = store.messages.filter { !($0.role == .user && $0.content == "Question dismissed.") }
+        let displayed = store.messages.filter { showsMessage($0) }
         guard let row = displayed.firstIndex(where: { $0.id == match.messageId }) else { return }
 
         let length = max(1, findModel.searchableLength(of: match.messageId) ?? 1)
@@ -493,6 +523,10 @@ struct ChatView: View {
                     onRetry: { Task { await store.retryFailedSend(for: failed.sessionId) } },
                     onDiscard: { store.discardFailedSend(for: failed.sessionId) }
                 )
+            }
+            if showsSyncFailure {
+                HistorySyncFailedRow { Task { await loadMessages() } }
+                    .padding(.horizontal, 12)
             }
             if !suggestions.isEmpty {
                 ComposerSuggestionPanel(suggestions: suggestions, onSelect: acceptSuggestion)
@@ -601,14 +635,17 @@ struct ChatView: View {
             }
         }
 
+        // The switch only pulls live stream state over the WebSocket; history
+        // comes from REST. Never make history wait on it: right after the app
+        // returns to the foreground the socket is often still reconnecting.
         if store.sessionId == selectedSessionId {
             store.setFocusedSessionId(selectedSessionId)
             if projectStore.statusMonitor.isStreaming(workspaceId: workspace.id, sessionId: selectedSessionId) {
-                _ = await store.send?(.switchSession(sessionId: selectedSessionId))
+                Task { _ = await store.send?(.switchSession(sessionId: selectedSessionId)) }
             }
         } else {
             store.prepareSessionSwitch(selectedSessionId)
-            _ = await store.send?(.switchSession(sessionId: selectedSessionId))
+            Task { _ = await store.send?(.switchSession(sessionId: selectedSessionId)) }
         }
         restoreDraft(for: selectedSessionId)
 
@@ -619,18 +656,30 @@ struct ChatView: View {
         await loadMessages()
     }
 
+    /// Raises `indicator` only once `active` has stayed true for 300 ms, so a
+    /// quick load never flashes it; lowers it immediately.
+    private func raiseAfterGraceDelay(_ active: Bool, _ indicator: Binding<Bool>) async {
+        guard active else {
+            indicator.wrappedValue = false
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        if !Task.isCancelled {
+            indicator.wrappedValue = true
+        }
+    }
+
     private func loadMessages() async {
         let sessionId = session.sessionId
-        store.setFocusedSessionId(sessionId)
-        // Instant-load: show cached messages immediately (if any) so the bubble
-        // isn't empty while the authoritative REST refetch runs.
-        if store.messages.isEmpty, let cached = store.cachedMessages(for: sessionId), !cached.isEmpty {
-            store.messages = cached
-            isLoading = false
-        }
+        // Instant open: show the saved history (memory, else disk) right away;
+        // the fetch below then only pulls what changed since.
+        let showsSavedHistory = await store.restoreCachedHistory(for: sessionId)
+        if showsSavedHistory { isLoading = false }
+        isSyncing = showsSavedHistory
         await store.loadHistoryIfNeeded(for: sessionId) { since in
             try await api.fetchMessages(workspaceId: workspace.id, sessionId: sessionId, since: since)
         }
+        isSyncing = false
         isLoading = false
     }
 
@@ -845,7 +894,8 @@ struct ChatView: View {
             draft = saved.text
             draftAttachments = saved.attachments.map(ImageAttachment.init)
         } else {
-            draft = session.draftPrompt ?? ""
+            // The session metadata may predate the first send.
+            draft = store.hasUserMessage ? "" : session.draftPrompt ?? ""
             draftAttachments = []
         }
         applySessionRunOptions()
@@ -1101,16 +1151,7 @@ private struct PendingQuestionChip: View {
                     .font(.caption2.weight(.semibold))
             }
             .foregroundStyle(accent)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(accent.opacity(0.12))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(accent.opacity(0.3), lineWidth: 0.5)
-                    )
-            )
+            .composerNoticeCard(tint: accent)
         }
         .buttonStyle(.plain)
         .accessibilityHint("Reopens the agent's question.")
@@ -1151,16 +1192,37 @@ private struct FailedSendRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Discard failed send")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(WhisperColor.danger.opacity(0.12))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(WhisperColor.danger.opacity(0.3), lineWidth: 0.5)
-                )
-        )
+        .composerNoticeCard(tint: WhisperColor.danger)
+    }
+}
+
+/// Saved messages are on screen but the latest ones couldn't be fetched, so a
+/// stale transcript never passes for an up-to-date one. The whole row retries.
+private struct HistorySyncFailedRow: View {
+    let onRetry: () -> Void
+
+    var body: some View {
+        Button(action: onRetry) {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
+                Text("Couldn't load the latest messages")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(WhisperColor.textSecondary)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                Label("Retry", systemImage: "arrow.clockwise")
+                    .labelStyle(.titleAndIcon)
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(WhisperColor.warningForeground)
+            // With the card's 10 pt vertical padding: a 44 pt tap target.
+            .frame(minHeight: 24)
+            .composerNoticeCard(tint: WhisperColor.warning)
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Couldn't load the latest messages")
+        .accessibilityHint("Retries loading the conversation.")
     }
 }
 
@@ -1199,5 +1261,20 @@ private extension View {
             .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: HiveSpacing.sm, trailing: 0))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
+    }
+
+    /// Tinted card shared by the notices stacked above the composer.
+    func composerNoticeCard(tint: Color) -> some View {
+        self
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(tint.opacity(0.12))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12)
+                            .stroke(tint.opacity(0.3), lineWidth: 0.5)
+                    )
+            )
     }
 }

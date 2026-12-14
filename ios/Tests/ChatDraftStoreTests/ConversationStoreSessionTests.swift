@@ -862,6 +862,38 @@ struct ConversationStoreSessionTests {
     }
 
     @Test @MainActor
+    func listFetchStartedBeforeACreateIsDropped() async throws {
+        let store = ConversationStore()
+        let kept = makeSession(id: "session-1", title: "Kept")
+        let created = makeSession(id: "session-2", title: "Created")
+        try await store.loadSessionList { [kept] }
+
+        try await store.loadSessionList {
+            // Lands while the fetch is in flight; its snapshot predates it.
+            store.insertSession(created)
+            return [kept]
+        }
+
+        #expect(store.sessionList?.map(\.sessionId) == ["session-2", "session-1"])
+    }
+
+    @Test @MainActor
+    func listFetchStartedBeforeADeleteIsDropped() async throws {
+        let store = ConversationStore()
+        let kept = makeSession(id: "session-1", title: "Kept")
+        let deleted = makeSession(id: "session-2", title: "Deleted")
+        try await store.loadSessionList { [kept, deleted] }
+
+        try await store.loadSessionList {
+            // Lands while the fetch is in flight; its snapshot predates it.
+            _ = await store.deleteSession(deleted, from: [kept, deleted], focusedSessionId: nil) { _ in }
+            return [kept, deleted]
+        }
+
+        #expect(store.sessionList?.map(\.sessionId) == ["session-1"])
+    }
+
+    @Test @MainActor
     func deleteSessionSuccessReportsDeleted() async {
         let store = ConversationStore()
         let target = makeSession(id: "session-1", title: "Fix login bug")

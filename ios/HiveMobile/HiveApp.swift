@@ -17,7 +17,7 @@ struct HiveApp: App {
     @AppStorage("hiveThemeMode") private var themeModeId = HiveThemeMode.system.rawValue
 
     init() {
-        let cache = ConversationStoreCache()
+        let cache = ConversationStoreCache(historyCache: Self.historyCache())
         _storeCache = State(initialValue: cache)
         _projectStore = State(initialValue: ProjectStore(storeCache: cache))
     }
@@ -226,7 +226,7 @@ struct HiveApp: App {
         HubView.clearExpansionOverrides()
         HiveHTTP.clearCache()
 
-        let newStoreCache = ConversationStoreCache()
+        let newStoreCache = ConversationStoreCache(historyCache: Self.historyCache())
         let newProjectStore = ProjectStore(storeCache: newStoreCache)
         let newModelCatalog = ModelCatalog()
         storeCache = newStoreCache
@@ -240,6 +240,12 @@ struct HiveApp: App {
             async let models: Void = newModelCatalog.load()
             _ = await (projects, models)
         }
+    }
+
+    /// Conversation history snapshots scoped to the stored server, or nil
+    /// while no server is configured (or the keychain is still locked).
+    private static func historyCache() -> ConversationHistoryDiskCache? {
+        ServerConnectionStore.shared.snapshot().map(ConversationHistoryDiskCache.init(connection:))
     }
 }
 

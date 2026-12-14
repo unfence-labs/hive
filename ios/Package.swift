@@ -40,6 +40,7 @@ let package = Package(
                 "Stores/ChatDraftStore.swift",
                 "Stores/ComposerAutocomplete.swift",
                 "Stores/ConversationFind.swift",
+                "Stores/ConversationHistoryDiskCache.swift",
                 "Stores/ConversationStoreCache.swift",
                 "Stores/ConversationStore.swift",
                 "Stores/GoalDerivation.swift",

@@ -1,10 +1,12 @@
 import SwiftUI
 
 /// Reusable conversation-list surface shared by `WorkspaceConversationsView` and
-/// the Brain. Owns the session list state (load/create/delete), the toolbar add
-/// button, navigation into `ChatView`, and the session error alert. The dashboard
-/// above the list is supplied by the caller via `header`, and any caller-specific
-/// data (workspace scripts, Brain status) refreshes through `onExtraRefresh`.
+/// the Brain. Loads, creates and deletes sessions (the list itself lives on the
+/// workspace's `ConversationStore`, so it shows instantly when coming back), and
+/// owns the toolbar add button, navigation into `ChatView`, and the session error
+/// alert. The dashboard above the list is supplied by the caller via `header`,
+/// and any caller-specific data (workspace scripts, Brain status) refreshes
+/// through `onExtraRefresh`.
 struct ConversationsSection<Header: View>: View {
     // Keep in sync with the web cap (MAX_SESSIONS_PER_WORKSPACE in
     // ConversationTabs.tsx) and the backend Brain guard (MAX_BRAIN_SESSIONS).
@@ -35,7 +37,6 @@ struct ConversationsSection<Header: View>: View {
 
     @Environment(ProjectStore.self) private var projectStore
 
-    @State private var sessions: [SessionMetadata] = []
     @State private var isLoading = true
     @State private var isCreatingSession = false
     @State private var errorMessage: String?
@@ -44,6 +45,7 @@ struct ConversationsSection<Header: View>: View {
     @State private var lastRefreshAt = Date.distantPast
 
     private let api = APIClient()
+    private var sessions: [SessionMetadata] { store.sessionList ?? [] }
     private var focusedSessionId: String? {
         store.sessionId ?? workspace.activeSessionId
     }
@@ -174,7 +176,7 @@ struct ConversationsSection<Header: View>: View {
             await refreshContent(force: true)
         }
         .overlay {
-            if isLoading, sessions.isEmpty {
+            if isLoading, store.sessionList == nil {
                 ListLoadingSkeleton()
             } else if let errorMessage, sessions.isEmpty {
                 ContentUnavailableView {
@@ -185,7 +187,7 @@ struct ConversationsSection<Header: View>: View {
                     Button("Retry") { Task { await refreshContent(force: true) } }
                         .buttonStyle(.borderedProminent)
                 }
-            } else if !isLoading, sessions.isEmpty {
+            } else if store.sessionList != nil, sessions.isEmpty {
                 VStack(spacing: HiveSpacing.sm) {
                     Text(labels.emptyTitle)
                         .font(.headline)
@@ -212,20 +214,27 @@ struct ConversationsSection<Header: View>: View {
     private func refreshContent(force: Bool = false) async {
         if !force, Date().timeIntervalSince(lastRefreshAt) < 0.5 { return }
         lastRefreshAt = Date()
-        await loadSessions()
+        await loadSessions(reportsFailure: force)
         await onExtraRefresh?()
     }
 
-    private func loadSessions() async {
+    /// A failed background refresh silently keeps the list on screen (offline is
+    /// covered by the connection banner); a pull-to-refresh or retry, or having
+    /// nothing to show, reports it.
+    private func loadSessions(reportsFailure: Bool) async {
         do {
-            // Terminal sessions are a desktop-only surface; hide them on mobile.
-            sessions = try await api.fetchSessions(workspaceId: workspace.id)
-                .filter { $0.kind != "terminal" }
+            try await store.loadSessionList {
+                // Terminal sessions are a desktop-only surface; hide them on mobile.
+                try await api.fetchSessions(workspaceId: workspace.id)
+                    .filter { $0.kind != "terminal" }
+            }
             errorMessage = nil
         } catch is CancellationError {
             // View disappeared.
         } catch {
-            errorMessage = error.localizedDescription
+            if reportsFailure || store.sessionList == nil {
+                errorMessage = error.localizedDescription
+            }
         }
         isLoading = false
     }
@@ -239,7 +248,7 @@ struct ConversationsSection<Header: View>: View {
 
             do {
                 let session = try await api.createSession(workspaceId: workspace.id)
-                sessions.insert(session, at: 0)
+                store.insertSession(session)
                 errorMessage = nil
                 navigationPath.append(session)
             } catch is CancellationError {
@@ -261,9 +270,6 @@ struct ConversationsSection<Header: View>: View {
             ) { sessionId in
                 try await api.deleteSession(workspaceId: workspace.id, sessionId: sessionId)
                 ChatDraftStore.shared.remove(workspaceId: workspace.id, sessionId: sessionId)
-            }
-            if outcome.deleted {
-                sessions.removeAll { $0.sessionId == session.sessionId }
             }
             actionErrorMessage = outcome.errorMessage
         }
