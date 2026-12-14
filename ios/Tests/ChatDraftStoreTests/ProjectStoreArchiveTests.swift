@@ -4,46 +4,6 @@ import Testing
 
 private struct ArchiveError: Error {}
 
-/// Holds an archive request open until the test resolves it, so mid-flight
-/// state can be asserted deterministically.
-@MainActor
-private final class ArchiveGate {
-    private var continuation: CheckedContinuation<Void, any Error>?
-    private var pendingResult: Result<Void, any Error>?
-    private var enteredContinuation: CheckedContinuation<Void, Never>?
-    private var hasEntered = false
-
-    func wait() async throws {
-        hasEntered = true
-        enteredContinuation?.resume()
-        enteredContinuation = nil
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, any Error>) in
-            if let result = pendingResult {
-                pendingResult = nil
-                cont.resume(with: result)
-            } else {
-                continuation = cont
-            }
-        }
-    }
-
-    /// Suspends until `wait()` has been entered, so tests assert in-flight
-    /// state against a guaranteed interleaving instead of arbitrary yields.
-    func entered() async {
-        if hasEntered { return }
-        await withCheckedContinuation { enteredContinuation = $0 }
-    }
-
-    func resume(_ result: Result<Void, any Error> = .success(())) {
-        if let cont = continuation {
-            continuation = nil
-            cont.resume(with: result)
-        } else {
-            pendingResult = result
-        }
-    }
-}
-
 @MainActor
 private final class Counter {
     var value = 0
@@ -112,7 +72,7 @@ struct ProjectStoreArchiveTests {
 
     @Test
     func optimisticRemovalHidesWorkspaceWhileRequestInFlight() async {
-        let gate = ArchiveGate()
+        let gate = RequestGate()
         let (store, _) = makeStore(archiveWorkspace: { _ in try await gate.wait() })
         await store.refresh()
         #expect(workspaceIds(store) == ["w1", "w2", "w3"])
@@ -159,7 +119,7 @@ struct ProjectStoreArchiveTests {
 
     @Test
     func refreshMidFlightDoesNotResurrectPendingArchive() async {
-        let gate = ArchiveGate()
+        let gate = RequestGate()
         let (store, _) = makeStore(archiveWorkspace: { _ in try await gate.wait() })
         await store.refresh()
 
@@ -180,7 +140,7 @@ struct ProjectStoreArchiveTests {
 
     @Test
     func staleRefreshResolvingAfterArchiveSuccessDoesNotResurrect() async {
-        let fetchGate = ArchiveGate()
+        let fetchGate = RequestGate()
         let fetchCount = Counter()
         let staleProjects = [sampleProject()]
         let (store, _) = makeStore(
@@ -227,7 +187,7 @@ struct ProjectStoreArchiveTests {
 
     @Test(arguments: [false, true])
     func olderRefreshCannotOverwriteNewerSnapshotOrErrorState(fails: Bool) async {
-        let fetchGate = ArchiveGate()
+        let fetchGate = RequestGate()
         let fetchCount = Counter()
         let original = [sampleProject()]
         let archived = [sampleProject(workspaceIds: ["w1", "w3"])]
@@ -261,8 +221,8 @@ struct ProjectStoreArchiveTests {
 
     @Test
     func olderRefreshDoesNotClearLoadingWhileNewerFetchIsPending() async {
-        let oldGate = ArchiveGate()
-        let newGate = ArchiveGate()
+        let oldGate = RequestGate()
+        let newGate = RequestGate()
         let fetchCount = Counter()
         let snapshot = [sampleProject()]
         let (store, _) = makeStore(
@@ -364,7 +324,7 @@ struct ProjectStoreArchiveTests {
 
     @Test(arguments: [false, true])
     func restoreSurvivesInFlightRefresh(snapshotContainsWorkspace: Bool) async {
-        let fetchGate = ArchiveGate()
+        let fetchGate = RequestGate()
         let fetchCount = Counter()
         let (store, _) = makeStore(
             archiveWorkspace: { _ in },

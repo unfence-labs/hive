@@ -92,7 +92,9 @@ struct WorkspaceConversationsView: View {
         } catch is CancellationError {
             // View disappeared.
         } catch {
-            scriptsLoadFailed = true
+            // Keep the last loaded scripts on screen rather than replacing them
+            // with "unavailable".
+            scriptsLoadFailed = store.scripts == nil
         }
     }
 

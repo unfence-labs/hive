@@ -113,11 +113,17 @@ struct ConversationHistoryDiskCacheTests {
         let cache = ConversationHistoryDiskCache(root: root, scope: "host-3000", maxBytes: fileSize * 2)
 
         cache.save([message("a", content: payload)], workspaceId: "ws", sessionId: "a")
-        try await Task.sleep(for: .milliseconds(20))
         cache.save([message("b", content: payload)], workspaceId: "ws", sessionId: "b")
-        try await Task.sleep(for: .milliseconds(20))
+        _ = await cache.load(workspaceId: "ws", sessionId: "none") // Waits for the writes.
+        // a was written before b.
+        let now = Date()
+        for (id, age) in [("a", 200.0), ("b", 100.0)] {
+            try FileManager.default.setAttributes(
+                [.modificationDate: now.addingTimeInterval(-age)],
+                ofItemAtPath: root.appendingPathComponent("host-3000/ws/\(id).json").path
+            )
+        }
         _ = await cache.load(workspaceId: "ws", sessionId: "a") // a is now the most recent
-        try await Task.sleep(for: .milliseconds(20))
         cache.save([message("c", content: payload)], workspaceId: "ws", sessionId: "c")
 
         #expect(await cache.load(workspaceId: "ws", sessionId: "b") == nil)

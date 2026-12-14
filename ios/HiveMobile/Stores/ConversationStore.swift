@@ -93,12 +93,21 @@ final class ConversationStore {
     /// they refresh. Nil until the first load.
     var sessionList: [SessionMetadata]?
     var scripts: WorkspaceScriptsResponse?
+    /// Bumped by each list fetch, create and delete: a fetch applies only if
+    /// nothing changed the list since it started, so a stale response never
+    /// undoes a newer fetch or a local create/delete.
+    @ObservationIgnored private var sessionListGeneration = 0
 
     private let streamFlushInterval: TimeInterval?
     private let workspaceId: String
     /// Persists finalized history so a conversation opens instantly after an
     /// app relaunch; nil when history is not persisted.
     private let historyCache: ConversationHistoryDiskCache?
+    /// Reads a session's saved snapshot. Tests replace it to hold the read open.
+    @ObservationIgnored var loadSnapshot: @MainActor (String) async -> [ChatMessage]?
+    /// Counts session deletions, so a snapshot read that spans one is dropped
+    /// even if a late WS `status` frame refocused the deleted session.
+    @ObservationIgnored private var sessionRemovals = 0
     @ObservationIgnored private var pendingTimelineTextBySession: [String: [String: String]] = [:]
     @ObservationIgnored private var pendingTextBySession: [String: String] = [:]
     // Latest parsed thoughts per reasoning block, coalesced while buffered so a
@@ -115,6 +124,9 @@ final class ConversationStore {
         self.streamFlushInterval = streamFlushInterval
         self.workspaceId = workspaceId
         self.historyCache = historyCache
+        self.loadSnapshot = { sessionId in
+            await historyCache?.load(workspaceId: workspaceId, sessionId: sessionId)
+        }
     }
 
     // MARK: - Computed
@@ -527,27 +539,28 @@ final class ConversationStore {
     }
 
     /// Display the focused session's last known history without a network
-    /// round trip. `messages` already mirrors the in-memory cache (see
-    /// `prepareSessionSwitch`), so only an empty transcript reads the on-disk
-    /// snapshot. Returns whether the session has messages on screen.
+    /// round trip. When a server copy is already in memory, `messages` mirrors
+    /// it (see `prepareSessionSwitch`); otherwise the on-disk snapshot is read
+    /// and live messages already on screen go after it. Returns whether the
+    /// session has messages on screen.
     ///
     /// A disk snapshot becomes the `since` base, so the next fetch only pulls
     /// what changed. It never derives pending questions: the snapshot may be
     /// stale, and the fetch that follows reconciles them.
     func restoreCachedHistory(for sessionId: String) async -> Bool {
         guard self.sessionId == sessionId else { return false }
-        if !messages.isEmpty { return true }
-        guard let snapshot = await historyCache?.load(workspaceId: workspaceId, sessionId: sessionId),
-              !snapshot.isEmpty,
-              // A fetch that landed while the disk was read wins.
+        guard serverHistory[sessionId] == nil else { return !messages.isEmpty }
+        let removals = sessionRemovals
+        let snapshot = await loadSnapshot(sessionId)
+        // Drop the snapshot if, during the read, a session was deleted, the
+        // session lost focus, or a server copy landed (it wins). Live activity
+        // such as a send or a turn ending keeps it.
+        guard let snapshot, !snapshot.isEmpty,
+              sessionRemovals == removals,
+              self.sessionId == sessionId,
               serverHistory[sessionId] == nil
         else { return self.sessionId == sessionId && !messages.isEmpty }
         serverHistory[sessionId] = snapshot
-        guard self.sessionId == sessionId else {
-            cacheMessages(snapshot, for: sessionId)
-            return false
-        }
-        // Live messages that arrived during the disk read go after the snapshot.
         let snapshotIds = Set(snapshot.map(\.id))
         messages = snapshot + messages.filter { !snapshotIds.contains($0.id) }
         cacheMessages(messages, for: sessionId)
@@ -819,6 +832,7 @@ final class ConversationStore {
     }
 
     func removeSessionState(_ removedSessionId: String, fallbackSessionId: String?) {
+        sessionRemovals += 1
         sessionStreams.removeValue(forKey: removedSessionId)
         pendingTimelineTextBySession.removeValue(forKey: removedSessionId)
         pendingTextBySession.removeValue(forKey: removedSessionId)
@@ -849,6 +863,19 @@ final class ConversationStore {
     /// Delete one session via the injected `delete` call (REST in the app, a
     /// stub in tests) and reconcile store state. Returns whether the delete
     /// succeeded and an error message naming the conversation when it fails.
+    func loadSessionList(fetch: () async throws -> [SessionMetadata]) async throws {
+        sessionListGeneration += 1
+        let generation = sessionListGeneration
+        let fresh = try await fetch()
+        guard generation == sessionListGeneration else { return }
+        sessionList = fresh
+    }
+
+    func insertSession(_ session: SessionMetadata) {
+        sessionListGeneration += 1
+        sessionList = [session] + (sessionList ?? [])
+    }
+
     func deleteSession(
         _ target: SessionMetadata,
         from sessions: [SessionMetadata],
@@ -875,6 +902,8 @@ final class ConversationStore {
         } else {
             removeSessionState(target.sessionId, fallbackSessionId: nil)
         }
+        sessionListGeneration += 1
+        sessionList?.removeAll { $0.sessionId == target.sessionId }
 
         return (true, nil)
     }

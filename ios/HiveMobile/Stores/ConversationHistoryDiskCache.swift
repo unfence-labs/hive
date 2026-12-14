@@ -5,25 +5,29 @@ import Foundation
 /// `since` fetch then only downloads what changed. Lives in Caches (purgeable,
 /// excluded from backups).
 ///
-/// Scoped to one server and one app build: everything else under the root is
-/// deleted when the cache is created. A snapshot stays the `since` base for as
-/// long as it lives, so one written by an older build must not outlive it
-/// (it would decode with newer fields missing).
+/// Scoped to one server and one app version (marketing version and build
+/// number): everything else under the root is deleted when the cache is
+/// created. A snapshot stays the `since` base for as long as it lives, so one
+/// written by an older version must not outlive it (it would decode with newer
+/// fields missing).
 ///
-/// All file work runs on one serial queue, so writes land in call order and a
-/// load always sees the writes issued before it.
+/// All file work, across instances, runs on one serial queue, so writes land
+/// in call order, a load always sees the writes issued before it, and a server
+/// switch purges whatever the previous cache had already queued.
 final class ConversationHistoryDiskCache: Sendable {
     private let directory: URL
     private let maxBytes: Int
     // A conversation open waits on `load`, so the queue runs at user priority.
-    private let queue = DispatchQueue(label: "hive.conversation-history-cache", qos: .userInitiated)
+    private static let queue = DispatchQueue(label: "hive.conversation-history-cache", qos: .userInitiated)
 
     convenience init(connection: ServerConnection) {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "0"
+        let build = info?["CFBundleVersion"] as? String ?? "0"
         self.init(
             root: caches.appendingPathComponent("ConversationHistory", isDirectory: true),
-            scope: "\(build)-\(connection.host)-\(connection.port)"
+            scope: "\(version)-\(build)-\(connection.host)-\(connection.port)"
         )
     }
 
@@ -31,7 +35,7 @@ final class ConversationHistoryDiskCache: Sendable {
         let directory = root.appendingPathComponent(Self.pathComponent(scope), isDirectory: true)
         self.directory = directory
         self.maxBytes = maxBytes
-        queue.async {
+        Self.queue.async {
             let fileManager = FileManager.default
             let scopes = (try? fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
             for scope in scopes where scope.lastPathComponent != directory.lastPathComponent {
@@ -43,7 +47,7 @@ final class ConversationHistoryDiskCache: Sendable {
     func save(_ messages: [ChatMessage], workspaceId: String, sessionId: String) {
         guard !messages.isEmpty else { return }
         let url = fileURL(workspaceId: workspaceId, sessionId: sessionId)
-        queue.async { [self] in
+        Self.queue.async { [self] in
             guard let data = try? JSONEncoder().encode(messages) else { return }
             try? FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(),
@@ -57,7 +61,7 @@ final class ConversationHistoryDiskCache: Sendable {
     func load(workspaceId: String, sessionId: String) async -> [ChatMessage]? {
         let url = fileURL(workspaceId: workspaceId, sessionId: sessionId)
         return await withCheckedContinuation { continuation in
-            queue.async {
+            Self.queue.async {
                 guard let data = try? Data(contentsOf: url) else {
                     continuation.resume(returning: nil)
                     return
@@ -77,12 +81,12 @@ final class ConversationHistoryDiskCache: Sendable {
 
     func remove(workspaceId: String, sessionId: String) {
         let url = fileURL(workspaceId: workspaceId, sessionId: sessionId)
-        queue.async { try? FileManager.default.removeItem(at: url) }
+        Self.queue.async { try? FileManager.default.removeItem(at: url) }
     }
 
     func removeWorkspace(_ workspaceId: String) {
         let url = directory.appendingPathComponent(Self.pathComponent(workspaceId), isDirectory: true)
-        queue.async { try? FileManager.default.removeItem(at: url) }
+        Self.queue.async { try? FileManager.default.removeItem(at: url) }
     }
 
     private func fileURL(workspaceId: String, sessionId: String) -> URL {

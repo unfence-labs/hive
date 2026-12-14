@@ -223,9 +223,11 @@ struct ConversationsSection<Header: View>: View {
     /// nothing to show, reports it.
     private func loadSessions(reportsFailure: Bool) async {
         do {
-            // Terminal sessions are a desktop-only surface; hide them on mobile.
-            store.sessionList = try await api.fetchSessions(workspaceId: workspace.id)
-                .filter { $0.kind != "terminal" }
+            try await store.loadSessionList {
+                // Terminal sessions are a desktop-only surface; hide them on mobile.
+                try await api.fetchSessions(workspaceId: workspace.id)
+                    .filter { $0.kind != "terminal" }
+            }
             errorMessage = nil
         } catch is CancellationError {
             // View disappeared.
@@ -246,7 +248,7 @@ struct ConversationsSection<Header: View>: View {
 
             do {
                 let session = try await api.createSession(workspaceId: workspace.id)
-                store.sessionList = [session] + sessions
+                store.insertSession(session)
                 errorMessage = nil
                 navigationPath.append(session)
             } catch is CancellationError {
@@ -268,9 +270,6 @@ struct ConversationsSection<Header: View>: View {
             ) { sessionId in
                 try await api.deleteSession(workspaceId: workspace.id, sessionId: sessionId)
                 ChatDraftStore.shared.remove(workspaceId: workspace.id, sessionId: sessionId)
-            }
-            if outcome.deleted {
-                store.sessionList?.removeAll { $0.sessionId == session.sessionId }
             }
             actionErrorMessage = outcome.errorMessage
         }

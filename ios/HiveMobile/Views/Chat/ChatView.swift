@@ -368,17 +368,23 @@ struct ChatView: View {
                 findModel.update(messages: findableMessages, query: findQuery)
             }
         }
-        .onChange(of: store.messages) {
+        .onChange(of: store.messages) { previous, current in
             if findOpen, !findModel.query.isEmpty {
                 findModel.update(messages: findableMessages, query: findModel.query)
+            }
+            // The first user message landed after the seed was applied: it is stale.
+            if !Self.consumesSeed(previous), Self.consumesSeed(current),
+               let seed = session.draftPrompt, draft == seed {
+                draft = ""
             }
         }
         .task(id: isLoading) { await raiseAfterGraceDelay(isLoading, $showSkeleton) }
         .task(id: isSyncing) { await raiseAfterGraceDelay(isSyncing, $showSyncing) }
         .onChange(of: projectStore.statusMonitor.connectionState) { _, state in
-            // A chat lower in the navigation stack must not refocus the store.
+            // Only the chat on screen retries: one lower in the navigation
+            // stack must not refocus the store.
             guard state == .connected,
-                  store.sessionId == session.sessionId,
+                  projectStore.statusMonitor.viewingSessionId == session.sessionId,
                   store.historyLoadFailed(for: session.sessionId) else { return }
             Task { await loadMessages() }
         }
@@ -873,12 +879,19 @@ struct ChatView: View {
         )
     }
 
+    /// The server-owned composer seed lasts until the first user message
+    /// (an error row alone does not consume it).
+    private static func consumesSeed(_ messages: [ChatMessage]) -> Bool {
+        messages.contains { $0.role == .user }
+    }
+
     private func restoreDraft(for sessionId: String) {
         if let saved = draftStore.restore(workspaceId: workspace.id, sessionId: sessionId) {
             draft = saved.text
             draftAttachments = saved.attachments.map(ImageAttachment.init)
         } else {
-            draft = session.draftPrompt ?? ""
+            // The session metadata may predate the first send.
+            draft = Self.consumesSeed(store.messages) ? "" : session.draftPrompt ?? ""
             draftAttachments = []
         }
         applySessionRunOptions()
