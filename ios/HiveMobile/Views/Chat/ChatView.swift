@@ -267,30 +267,6 @@ struct ChatView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .hiveScreenBackground()
-        .overlay(alignment: .bottomTrailing) {
-            if findOpen {
-                ConversationFindNavigator(
-                    enabled: findModel.matchCount > 0,
-                    onPrevious: { findModel.previous() },
-                    onNext: { findModel.next() }
-                )
-                .padding(.trailing, HiveSpacing.lg)
-                .padding(.bottom, HiveSpacing.lg)
-                .transition(.scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
-            }
-        }
-        .overlay(alignment: .bottomLeading) {
-            if findOpen, !findQuery.isEmpty {
-                ConversationFindCounter(
-                    matchCount: findModel.matchCount,
-                    displayIndex: findModel.displayIndex,
-                    noResults: findModel.query == findQuery && findModel.matchCount == 0
-                )
-                .padding(.leading, HiveSpacing.lg)
-                .padding(.bottom, HiveSpacing.lg)
-                .transition(.scale(scale: 0.85, anchor: .bottomLeading).combined(with: .opacity))
-            }
-        }
         .safeAreaInset(edge: .top, spacing: 0) {
             if findOpen {
                 ConversationFindBar(
@@ -303,9 +279,36 @@ struct ChatView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !findOpen {
-                composerStack
-            }
+            // The composer keeps its place while find is open. Removing it
+            // resizes the transcript's viewport, and a List at its bottom
+            // follows a resizing viewport in steps, not smoothly.
+            composerStack
+                .opacity(findOpen ? 0 : 1)
+                .allowsHitTesting(!findOpen)
+                .overlay(alignment: .bottomTrailing) {
+                    if findOpen {
+                        ConversationFindNavigator(
+                            enabled: findModel.matchCount > 0,
+                            onPrevious: { findModel.previous() },
+                            onNext: { findModel.next() }
+                        )
+                        .padding(.trailing, HiveSpacing.lg)
+                        .padding(.bottom, HiveSpacing.lg)
+                        .transition(.scale(scale: 0.85, anchor: .bottomTrailing).combined(with: .opacity))
+                    }
+                }
+                .overlay(alignment: .bottomLeading) {
+                    if findOpen, !findQuery.isEmpty {
+                        ConversationFindCounter(
+                            matchCount: findModel.matchCount,
+                            displayIndex: findModel.displayIndex,
+                            noResults: findModel.query == findQuery && findModel.matchCount == 0
+                        )
+                        .padding(.leading, HiveSpacing.lg)
+                        .padding(.bottom, HiveSpacing.lg)
+                        .transition(.scale(scale: 0.85, anchor: .bottomLeading).combined(with: .opacity))
+                    }
+                }
         }
         .navigationTitle(navigationTitle)
         .navigationSubtitle(Text(navigationSubtitle))
