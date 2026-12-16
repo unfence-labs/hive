@@ -9,12 +9,13 @@ import Foundation
 struct TranscriptFollow: Equatable {
     private(set) var followsBottom = true
 
-    /// The transcript's geometry changed. `sizeChanged` tells a resize (of the
-    /// content or the viewport) from a plain scroll; `userIsScrolling` covers
-    /// the scroll that resizes rows on its way. Returns whether the transcript
-    /// should be scrolled to its bottom now.
-    mutating func geometryChanged(isNearBottom: Bool, sizeChanged: Bool, userIsScrolling: Bool) -> Bool {
-        if userIsScrolling || !sizeChanged {
+    /// The transcript's geometry changed. `isScrolling` is the scroll view's
+    /// own account of a scroll in progress, the only way to tell one that
+    /// resizes rows on its way from a resize at rest; without a resize, the
+    /// change can only be a scroll. Returns whether the transcript should be
+    /// scrolled to its bottom now.
+    mutating func geometryChanged(isNearBottom: Bool, sizeChanged: Bool, isScrolling: Bool) -> Bool {
+        if isScrolling || !sizeChanged {
             // The viewport moved: follow only if it ended up on the bottom.
             followsBottom = isNearBottom
             return false

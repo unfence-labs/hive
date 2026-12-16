@@ -27,6 +27,7 @@ struct ChatView: View {
     @State private var transcriptWindow = TranscriptWindow()
     @State private var pendingWindowScroll: TranscriptWindowScroll?
     @State private var transcriptFollow = TranscriptFollow()
+    @State private var isTranscriptScrolling = false
     @State private var isTouchingTranscript = false
     @State private var showQuestionSheet = false
     @State private var findOpen = false
@@ -200,14 +201,18 @@ struct ChatView: View {
                                     < Self.scrollBottomTolerance
                             )
                         } action: { previous, geometry in
-                            // Find navigation moves the viewport on the user's behalf.
+                            // Find navigation scrolls outside the scroll view's phases.
                             let shouldFollow = transcriptFollow.geometryChanged(
                                 isNearBottom: geometry.isNearBottom,
                                 sizeChanged: geometry.contentHeight != previous.contentHeight
                                     || geometry.viewportHeight != previous.viewportHeight,
-                                userIsScrolling: transcriptScroller.isUserScrolling || findOpen
+                                isScrolling: isTranscriptScrolling || findOpen
                             )
                             if shouldFollow { scrollToBottomIfNeeded(proxy) }
+                        }
+                        .onScrollPhaseChange { _, phase in
+                            // A finger that has not moved yet (tracking) is not a scroll.
+                            isTranscriptScrolling = phase != .idle && phase != .tracking
                         }
                         .onChange(of: timelineExpansion.toggleCount) {
                             transcriptFollow.detach()
@@ -955,12 +960,6 @@ struct ChatView: View {
 final class TranscriptScroller {
     weak var collectionView: UICollectionView?
     private var animator: UIViewPropertyAnimator?
-
-    /// A drag or its deceleration is moving the transcript.
-    var isUserScrolling: Bool {
-        guard let collectionView else { return false }
-        return collectionView.isDragging || collectionView.isDecelerating
-    }
 
     func cancelScroll() {
         animator?.stopAnimation(true)

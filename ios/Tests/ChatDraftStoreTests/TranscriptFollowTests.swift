@@ -6,13 +6,13 @@ struct TranscriptFollowTests {
     /// transcript should scroll to its bottom.
     private func scrollsToBottom(
         _ follow: inout TranscriptFollow,
-        after changes: [(isNearBottom: Bool, sizeChanged: Bool, userIsScrolling: Bool)]
+        after changes: [(isNearBottom: Bool, sizeChanged: Bool, isScrolling: Bool)]
     ) -> [Bool] {
         changes.map {
             follow.geometryChanged(
                 isNearBottom: $0.isNearBottom,
                 sizeChanged: $0.sizeChanged,
-                userIsScrolling: $0.userIsScrolling
+                isScrolling: $0.isScrolling
             )
         }
     }
@@ -23,8 +23,8 @@ struct TranscriptFollowTests {
 
         // A large message lands far below, then its rows grow to their real height.
         let scrolls = scrollsToBottom(&follow, after: [
-            (isNearBottom: false, sizeChanged: true, userIsScrolling: false),
-            (isNearBottom: false, sizeChanged: true, userIsScrolling: false)
+            (isNearBottom: false, sizeChanged: true, isScrolling: false),
+            (isNearBottom: false, sizeChanged: true, isScrolling: false)
         ])
 
         #expect(scrolls == [true, true])
@@ -37,8 +37,8 @@ struct TranscriptFollowTests {
 
         // The viewport leaves the bottom, then new content arrives below.
         let scrolls = scrollsToBottom(&follow, after: [
-            (isNearBottom: false, sizeChanged: false, userIsScrolling: false),
-            (isNearBottom: false, sizeChanged: true, userIsScrolling: false)
+            (isNearBottom: false, sizeChanged: false, isScrolling: false),
+            (isNearBottom: false, sizeChanged: true, isScrolling: false)
         ])
 
         #expect(scrolls == [false, false])
@@ -51,9 +51,9 @@ struct TranscriptFollowTests {
 
         // Away, back to the bottom (no reason to scroll), then growth.
         let scrolls = scrollsToBottom(&follow, after: [
-            (isNearBottom: false, sizeChanged: false, userIsScrolling: false),
-            (isNearBottom: true, sizeChanged: false, userIsScrolling: false),
-            (isNearBottom: false, sizeChanged: true, userIsScrolling: false)
+            (isNearBottom: false, sizeChanged: false, isScrolling: false),
+            (isNearBottom: true, sizeChanged: false, isScrolling: false),
+            (isNearBottom: false, sizeChanged: true, isScrolling: false)
         ])
 
         #expect(scrolls == [false, false, true])
@@ -61,13 +61,13 @@ struct TranscriptFollowTests {
     }
 
     @Test
-    func rowsResizedByTheUsersScrollNeverPullTheTranscriptDown() {
+    func rowsResizedByAScrollNeverPullTheTranscriptDown() {
         var follow = TranscriptFollow()
 
         // Scrolling up from the bottom while a row resizes in the same pass.
         let scrolls = scrollsToBottom(&follow, after: [
-            (isNearBottom: false, sizeChanged: true, userIsScrolling: true),
-            (isNearBottom: false, sizeChanged: true, userIsScrolling: false)
+            (isNearBottom: false, sizeChanged: true, isScrolling: true),
+            (isNearBottom: false, sizeChanged: true, isScrolling: false)
         ])
 
         #expect(scrolls == [false, false])
@@ -81,8 +81,8 @@ struct TranscriptFollowTests {
 
         // The expanded row pushed the bottom away; collapsing it brings it back.
         let scrolls = scrollsToBottom(&follow, after: [
-            (isNearBottom: false, sizeChanged: true, userIsScrolling: false),
-            (isNearBottom: true, sizeChanged: true, userIsScrolling: false)
+            (isNearBottom: false, sizeChanged: true, isScrolling: false),
+            (isNearBottom: true, sizeChanged: true, isScrolling: false)
         ])
 
         #expect(scrolls == [false, true])
@@ -97,7 +97,7 @@ struct TranscriptFollowTests {
 
         // The sent message lands far below the rows being read.
         let scrolls = scrollsToBottom(&follow, after: [
-            (isNearBottom: false, sizeChanged: true, userIsScrolling: false)
+            (isNearBottom: false, sizeChanged: true, isScrolling: false)
         ])
 
         #expect(scrolls == [true])
