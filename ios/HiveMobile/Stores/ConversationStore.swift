@@ -275,7 +275,8 @@ final class ConversationStore {
         switch event {
         case .timelineEntry(let sid, let entry, let messageId):
             guard let stream = sessionStreams[sid] else { return }
-            stream.messageId = messageId
+            // Every entry of a turn carries the same id; only a change notifies observers.
+            if stream.messageId != messageId { stream.messageId = messageId }
             if stream.timeline == nil { stream.timeline = [] }
             if stream.timeline?.contains(where: { $0.type == entry.type && $0.id == entry.id }) != true {
                 stream.timeline?.append(entry)

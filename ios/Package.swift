@@ -56,6 +56,7 @@ let package = Package(
                 "Stores/SubAgentStatus.swift",
                 "Stores/TaskDerivation.swift",
                 "Stores/TokenFormatting.swift",
+                "Stores/TranscriptFollow.swift",
                 "Stores/TranscriptWindow.swift",
                 "Stores/ToolDisplay.swift",
                 "Stores/ToolInputParsing.swift",

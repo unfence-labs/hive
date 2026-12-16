@@ -26,7 +26,7 @@ struct ChatView: View {
     @State private var draftAttachments: [ImageAttachment] = []
     @State private var transcriptWindow = TranscriptWindow()
     @State private var pendingWindowScroll: TranscriptWindowScroll?
-    @State private var isNearScrollBottom = true
+    @State private var transcriptFollow = TranscriptFollow()
     @State private var isTouchingTranscript = false
     @State private var showQuestionSheet = false
     @State private var findOpen = false
@@ -186,12 +186,31 @@ struct ChatView: View {
                         .defaultScrollAnchor(.topLeading, for: .alignment)
                         .scrollDismissesKeyboard(.interactively)
                         .onAppear {
-                            scrollToBottom(proxy, force: true)
+                            scrollToBottomIfNeeded(proxy)
                         }
-                        .onScrollGeometryChange(for: Bool.self) { geometry in
-                            geometry.contentSize.height - geometry.visibleRect.maxY < Self.scrollBottomTolerance
-                        } action: { _, isNearBottom in
-                            isNearScrollBottom = isNearBottom
+                        // Settles the follow on the laid-out geometry: rows land
+                        // with estimated heights and reach their real ones over the
+                        // next layout passes, and the composer or keyboard resizes
+                        // the viewport. Each resize re-runs this until the bottom holds.
+                        .onScrollGeometryChange(for: TranscriptGeometry.self) { geometry in
+                            TranscriptGeometry(
+                                contentHeight: geometry.contentSize.height,
+                                viewportHeight: geometry.visibleRect.height,
+                                isNearBottom: geometry.contentSize.height - geometry.visibleRect.maxY
+                                    < Self.scrollBottomTolerance
+                            )
+                        } action: { previous, geometry in
+                            // Find navigation moves the viewport on the user's behalf.
+                            let shouldFollow = transcriptFollow.geometryChanged(
+                                isNearBottom: geometry.isNearBottom,
+                                sizeChanged: geometry.contentHeight != previous.contentHeight
+                                    || geometry.viewportHeight != previous.viewportHeight,
+                                userIsScrolling: transcriptScroller.isUserScrolling || findOpen
+                            )
+                            if shouldFollow { scrollToBottomIfNeeded(proxy) }
+                        }
+                        .onChange(of: timelineExpansion.toggleCount) {
+                            transcriptFollow.detach()
                         }
                         .background(
                             // A finger on the transcript pauses auto-scroll AND the
@@ -411,8 +430,19 @@ struct ChatView: View {
         transcriptWindow.startIndex(in: store.messages) > 0
     }
 
+    /// Finalized messages, then the in-progress turn until its finalized copy
+    /// is in the transcript.
+    private func transcriptRows(liveTurnId: String?) -> [TranscriptRow] {
+        var rows = renderedMessages.map { TranscriptRow(id: $0.id, message: $0) }
+        if let liveTurnId, !rows.contains(where: { $0.id == liveTurnId }) {
+            rows.append(TranscriptRow(id: liveTurnId, message: nil))
+        }
+        return rows
+    }
+
     private var transcriptList: some View {
-        List {
+        let liveTurnId = store.liveTurnId
+        return List {
             if hasEarlierMessages {
                 EarlierMessagesRow(onLoad: loadEarlierMessages)
                     .onAppear {
@@ -422,31 +452,17 @@ struct ChatView: View {
                     .chatTranscriptRow()
             }
 
-            ForEach(renderedMessages) { message in
-                MessageBubble(
-                    message: message,
+            ForEach(transcriptRows(liveTurnId: liveTurnId)) { row in
+                TranscriptMessageRow(
+                    row: row,
+                    isLive: row.id == liveTurnId,
+                    store: store,
                     pendingToolUseIds: pendingToolUseIds,
-                    dismissedToolCallIds: store.dismissedToolCallIds,
-                    sendState: store.sendState(for: message.id),
-                    findHighlight: findOpen ? findModel.highlight(for: message.id) : nil,
-                    onRetrySend: { Task { await store.retryOptimisticSend(message.id) } },
-                    onDiscardSend: { store.discardOptimisticSend(message.id) }
+                    findHighlight: findOpen ? findModel.highlight(for: row.id) : nil,
+                    timelineExpansion: timelineExpansion
                 )
-                .equatable()
-                .environment(\.timelineExpansion, timelineExpansion)
-                .id(message.id)
+                .id(row.id)
                 .chatTranscriptRow()
-            }
-
-            StreamingMessageRow(
-                store: store,
-                pendingToolUseIds: pendingToolUseIds,
-                timelineExpansion: timelineExpansion
-            )
-
-            if store.isStreaming {
-                streamingActivityRow
-                    .chatTranscriptRow()
             }
 
             Color.clear
@@ -512,9 +528,7 @@ struct ChatView: View {
         let length = max(1, findModel.searchableLength(of: match.messageId) ?? 1)
         let ratio = min(0.85, max(0.15, Double(match.range.lowerBound) / Double(length)))
 
-        var expectedRows = leadingRows + displayed.count + 1
-        if store.streamingBubbleMessage != nil { expectedRows += 1 }
-        if store.isStreaming { expectedRows += 1 }
+        let expectedRows = leadingRows + transcriptRows(liveTurnId: store.liveTurnId).count + 1
 
         if transcriptScroller.scrollToItem(row, expectedItemCount: expectedRows, anchorRatio: ratio) {
             return
@@ -589,36 +603,6 @@ struct ChatView: View {
         }
         .padding(.top, HiveSpacing.sm)
         .padding(.bottom, HiveSpacing.sm)
-    }
-
-    // MARK: - Streaming Activity
-
-    private static let scrollBottomTolerance: CGFloat = 96
-
-    private var streamingActivityRow: some View {
-        TimelineView(.periodic(from: .now, by: 0.1)) { timeline in
-            HStack(spacing: 6) {
-                AgentActivityIndicator(dotSize: 3, spacing: 1.5)
-                Text(formatStreamingElapsed(at: timeline.date))
-                    .font(WhisperFont.mono(10))
-                    .foregroundStyle(WhisperColor.textMuted)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 2)
-            .id("streaming-indicator")
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(streamingAccessibilityLabel(at: timeline.date))
-        }
-    }
-
-    /// One natural-language label for the streaming indicator, bucketed to whole
-    /// minutes so VoiceOver announces "Agent working, 2 minutes" instead of
-    /// re-reading a sub-second timer.
-    private func streamingAccessibilityLabel(at date: Date) -> String {
-        guard let startedAt = store.streamingStartedAt else { return "Agent working" }
-        let minutes = Int(max(0, date.timeIntervalSince(startedAt))) / 60
-        guard minutes >= 1 else { return "Agent working" }
-        return "Agent working, \(minutes) minute\(minutes == 1 ? "" : "s")"
     }
 
     // MARK: - Setup
@@ -816,6 +800,7 @@ struct ChatView: View {
 
         // Show the message in the transcript immediately; the server echo
         // confirms delivery, a send failure marks it Not delivered with Retry.
+        transcriptFollow.resume()
         let localId = store.appendOptimisticUserMessage(
             content: content,
             images: images.isEmpty ? nil : images,
@@ -905,6 +890,7 @@ struct ChatView: View {
         applySessionRunOptions()
     }
 
+    private static let scrollBottomTolerance: CGFloat = 96
     private static let bottomAnchorID = "chat-bottom-anchor"
     private var bottomAnchorID: String { Self.bottomAnchorID }
 
@@ -913,7 +899,7 @@ struct ChatView: View {
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy, force: Bool) {
-        guard force || (isNearScrollBottom && !isTouchingTranscript && !findOpen) else { return }
+        guard force || (transcriptFollow.followsBottom && !isTouchingTranscript && !findOpen) else { return }
         proxy.scrollTo(bottomAnchorID, anchor: .bottom)
     }
 
@@ -922,27 +908,12 @@ struct ChatView: View {
     /// bottom does when the whole transcript fit on screen.
     private func loadEarlierMessages() {
         guard hasEarlierMessages else { return }
-        if isNearScrollBottom {
+        if transcriptFollow.followsBottom {
             pendingWindowScroll = .bottom
         } else if let topMessageId = renderedMessages.first?.id {
             pendingWindowScroll = .keepOnTop(topMessageId)
         }
         transcriptWindow.reveal(index: 0, in: store.messages)
-    }
-
-    private func formatStreamingElapsed(at date: Date) -> String {
-        guard let startedAt = store.streamingStartedAt else {
-            return "0.0s"
-        }
-
-        let elapsedMs = max(0, Int(date.timeIntervalSince(startedAt) * 1000))
-        let totalSec = Double(elapsedMs) / 1000
-        let min = Int(totalSec / 60)
-        let sec = totalSec.truncatingRemainder(dividingBy: 60)
-        let secFormatted = sec.formatted(.number.precision(.fractionLength(1)))
-        let secLabel = min > 0 && sec < 10 ? "0\(secFormatted)" : secFormatted
-
-        return min > 0 ? "\(min)m \(secLabel)s" : "\(secFormatted)s"
     }
 }
 
@@ -984,6 +955,12 @@ struct ChatView: View {
 final class TranscriptScroller {
     weak var collectionView: UICollectionView?
     private var animator: UIViewPropertyAnimator?
+
+    /// A drag or its deceleration is moving the transcript.
+    var isUserScrolling: Bool {
+        guard let collectionView else { return false }
+        return collectionView.isDragging || collectionView.isDecelerating
+    }
 
     func cancelScroll() {
         animator?.stopAnimation(true)
@@ -1249,14 +1226,24 @@ private extension ChatDraftStore.Attachment {
     }
 }
 
-// MARK: - Streaming Isolation
+// MARK: - Transcript Rows
 
 // A streaming flush rewrites the stream's text, timeline and reasoning every
-// 50 ms. Only the views below read those, so a flush re-renders the live
-// bubble and the scroll follower, never ChatView (composer included) or the
+// 50 ms. Only the in-progress turn's row and the scroll follower read those,
+// so a flush re-renders them, never ChatView (composer included) or the
 // finalized transcript.
 
 private extension ConversationStore {
+    /// Row of the in-progress turn: there while the session streams, and
+    /// after it for as long as the turn's content has no finalized copy.
+    /// The row carries the id its finalized message will have, so the List
+    /// updates that cell in place when the turn ends instead of swapping a
+    /// row of estimated height for one many screens tall.
+    var liveTurnId: String? {
+        guard isStreaming || streamingBubbleMessage != nil else { return nil }
+        return streamingMessageId ?? "streaming"
+    }
+
     /// The in-progress assistant turn as a message, while it has content and
     /// its finalized copy isn't in the transcript yet.
     var streamingBubbleMessage: ChatMessage? {
@@ -1287,28 +1274,55 @@ private extension ConversationStore {
     }
 }
 
-private struct StreamingMessageRow: View {
+private struct TranscriptRow: Identifiable {
+    let id: String
+    /// Nil for the in-progress turn, which its row reads live from the store.
+    let message: ChatMessage?
+}
+
+/// What the transcript's follow reacts to: a resize or a crossing of the
+/// bottom tolerance, not every scrolled point.
+private struct TranscriptGeometry: Equatable {
+    let contentHeight: CGFloat
+    let viewportHeight: CGFloat
+    let isNearBottom: Bool
+}
+
+private struct TranscriptMessageRow: View {
+    let row: TranscriptRow
+    /// The row of the in-progress turn, whether or not it is finalized yet.
+    let isLive: Bool
     let store: ConversationStore
     let pendingToolUseIds: Set<String>
+    let findHighlight: MessageFindHighlight?
     let timelineExpansion: ConversationTimelineExpansion
 
     var body: some View {
-        if let message = store.streamingBubbleMessage {
-            MessageBubble(
-                message: message,
-                isStreaming: store.isStreaming,
-                pendingToolUseIds: pendingToolUseIds,
-                dismissedToolCallIds: store.dismissedToolCallIds
-            )
-            .equatable()
-            .environment(\.timelineExpansion, timelineExpansion)
-            .id(message.id)
-            .chatTranscriptRow()
+        // Same spacing as two transcript rows.
+        VStack(alignment: .leading, spacing: HiveSpacing.sm * 2) {
+            if let message = row.message ?? store.streamingBubbleMessage {
+                MessageBubble(
+                    message: message,
+                    isStreaming: row.message == nil && store.isStreaming,
+                    pendingToolUseIds: pendingToolUseIds,
+                    dismissedToolCallIds: store.dismissedToolCallIds,
+                    sendState: store.sendState(for: message.id),
+                    findHighlight: findHighlight,
+                    onRetrySend: { Task { await store.retryOptimisticSend(message.id) } },
+                    onDiscardSend: { store.discardOptimisticSend(message.id) }
+                )
+                .equatable()
+                .environment(\.timelineExpansion, timelineExpansion)
+            }
+            if isLive, store.isStreaming {
+                StreamingActivityIndicator(startedAt: store.streamingStartedAt)
+            }
         }
     }
 }
 
-/// Follows the transcript to the bottom while it grows.
+/// Scrolls with the transcript's own changes, in the same update as the rows
+/// they add; the geometry observer then settles what layout resizes later.
 private struct TranscriptBottomFollower: View {
     let store: ConversationStore
     let follow: () -> Void
@@ -1323,6 +1337,51 @@ private struct TranscriptBottomFollower: View {
             .onChange(of: store.isStreaming) { _, isStreaming in
                 if isStreaming { follow() }
             }
+    }
+}
+
+/// Dots and elapsed time under the in-progress turn.
+private struct StreamingActivityIndicator: View {
+    let startedAt: Date?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.1)) { timeline in
+            HStack(spacing: 6) {
+                AgentActivityIndicator(dotSize: 3, spacing: 1.5)
+                Text(elapsed(at: timeline.date))
+                    .font(WhisperFont.mono(10))
+                    .foregroundStyle(WhisperColor.textMuted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 2)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilityLabel(at: timeline.date))
+        }
+    }
+
+    /// One natural-language label, bucketed to whole minutes so VoiceOver
+    /// announces "Agent working, 2 minutes" instead of re-reading a
+    /// sub-second timer.
+    private func accessibilityLabel(at date: Date) -> String {
+        guard let startedAt else { return "Agent working" }
+        let minutes = Int(max(0, date.timeIntervalSince(startedAt))) / 60
+        guard minutes >= 1 else { return "Agent working" }
+        return "Agent working, \(minutes) minute\(minutes == 1 ? "" : "s")"
+    }
+
+    private func elapsed(at date: Date) -> String {
+        guard let startedAt else {
+            return "0.0s"
+        }
+
+        let elapsedMs = max(0, Int(date.timeIntervalSince(startedAt) * 1000))
+        let totalSec = Double(elapsedMs) / 1000
+        let min = Int(totalSec / 60)
+        let sec = totalSec.truncatingRemainder(dividingBy: 60)
+        let secFormatted = sec.formatted(.number.precision(.fractionLength(1)))
+        let secLabel = min > 0 && sec < 10 ? "0\(secFormatted)" : secFormatted
+
+        return min > 0 ? "\(min)m \(secLabel)s" : "\(secFormatted)s"
     }
 }
 

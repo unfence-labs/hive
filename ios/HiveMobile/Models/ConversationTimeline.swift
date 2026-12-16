@@ -24,11 +24,14 @@ struct ConversationTimelineEntry: Codable, Equatable, Identifiable {
 @Observable
 final class ConversationTimelineExpansion {
     private var expanded: Set<String> = []
+    /// Bumps on every toggle: the user resized a transcript row.
+    private(set) var toggleCount = 0
 
     func contains(_ id: String) -> Bool { expanded.contains(id) }
 
     func toggle(_ id: String) {
         if !expanded.insert(id).inserted { expanded.remove(id) }
+        toggleCount += 1
     }
 }
 
