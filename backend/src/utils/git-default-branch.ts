@@ -1,5 +1,6 @@
 import { nanoid } from "nanoid";
 import { git } from "./git.js";
+import { invalidateFavicon } from "./repo-favicon.js";
 
 // The network fetch dominates workspace creation and diff endpoints (~1s+ per
 // call against GitHub). GitSyncService already refreshes the default branch on
@@ -40,6 +41,7 @@ async function updateDefaultBranchFromOrigin(
     if (localTip !== incomingTip) {
       try {
         await git(["update-ref", localRef, incomingTip, localTip], bareRepo);
+        invalidateFavicon(bareRepo);
       } catch {
         const { stdout: currentTip } = await git(["rev-parse", localRef], bareRepo);
         await git(["merge-base", "--is-ancestor", incomingTip, currentTip], bareRepo);

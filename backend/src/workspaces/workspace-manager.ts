@@ -3,6 +3,7 @@ import { readdir, readFile, stat, mkdir, writeFile, rename, rm } from "node:fs/p
 import { join, resolve } from "node:path";
 import { nanoid } from "nanoid";
 import { git } from "../utils/git.js";
+import { invalidateFavicon } from "../utils/repo-favicon.js";
 import { commitIdentityArgs } from "../utils/git-identity.js";
 import {
   addWorktreeFromBranch,
@@ -946,6 +947,7 @@ export async function mergeWorkspace(
     // Update the bare repo's default branch ref to point to the merge commit
     const { stdout: mergeHash } = await git(["rev-parse", "HEAD"], tempPath);
     await git(["update-ref", `refs/heads/${defaultBranch}`, mergeHash], bare);
+    invalidateFavicon(bare);
   } finally {
     // Cleanup temp worktree
     await removeWorktreeOrDeleteDirectory(bare, tempPath);

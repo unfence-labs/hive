@@ -13,28 +13,9 @@ import { listArchivedWorkspaceItems } from "../workspaces/workspace-manager.js";
 import { errorMessage, errorStatus } from "../utils/errors.js";
 import { bareRepoPath, workspacesDir } from "../utils/paths.js";
 import { getDataDir } from "../state/state.js";
-import { git, gitBuffer } from "../utils/git.js";
+import { gitBuffer } from "../utils/git.js";
+import { findFavicon } from "../utils/repo-favicon.js";
 import type { CreateProjectRequest, ProjectState } from "../types.js";
-
-const FAVICON_NAMES = new Set(["favicon.ico", "favicon.png", "favicon.svg"]);
-
-interface FaviconMetadata {
-  path: string;
-  version: string;
-}
-
-/** Find the first favicon path in the repo tree (recursive). */
-async function findFavicon(bare: string): Promise<FaviconMetadata | null> {
-  const { stdout: tree } = await git(["ls-tree", "-r", "HEAD"], bare);
-  for (const line of tree.split("\n")) {
-    const match = line.match(/^[0-7]+ \w+ ([0-9a-f]+)\t(.+)$/);
-    if (!match) continue;
-    const [, version, path] = match;
-    const basename = path.split("/").pop() ?? "";
-    if (FAVICON_NAMES.has(basename)) return { path, version };
-  }
-  return null;
-}
 
 interface WorkspaceSessionSummary {
   count: number;
