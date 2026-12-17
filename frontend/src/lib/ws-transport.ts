@@ -341,7 +341,15 @@ class WsTransport {
     ) {
       return;
     }
-    this.hub.reconnectAttempt = 0;
+    if (this.hub.ws || this.hub.reconnectTimer) {
+      // Replacing a closing socket or a pending retry is still a reconnect.
+      // Tear down first so neither the retry timer nor the old socket's
+      // heartbeat and acknowledgement timers outlive the socket opened here.
+      this.teardownHub();
+      this.hub.reconnectAttempt ||= 1;
+    } else {
+      this.hub.reconnectAttempt = 0;
+    }
     this.setHubStatus("connecting");
     this.openHubSocket();
   }
