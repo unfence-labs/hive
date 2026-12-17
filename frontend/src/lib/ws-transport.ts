@@ -22,6 +22,12 @@ const PONG_TIMEOUT_MS = 10_000;
 // reconnect if the probe goes unanswered within this window. Active probing (vs.
 // "reconnect any silent socket") is what avoids reconnecting healthy idle sockets.
 const FOCUS_PROBE_TIMEOUT_MS = 3_000;
+// A socket stuck connecting (e.g. its SYN sent while Wi-Fi or the VPN was still
+// coming back after a wake) is abandoned so the reconnect loop can retry.
+export const CONNECT_TIMEOUT_MS = 5_000;
+// Once a socket is open, the backend must acknowledge a full resync within this
+// window. The clock starts at open so a slow network recovery is not an error.
+export const RESYNC_ACK_TIMEOUT_MS = 10_000;
 
 /** Narrowed hub envelope carrying a workspace event (the non-pong variant). */
 type WorkspaceEnvelope = { workspaceId: string; event: WsOutgoing };
@@ -44,6 +50,7 @@ interface HubState {
   /** Timestamp of the last `pong` received (liveness signal). */
   lastPongAt: number;
   heartbeatTimer: ReturnType<typeof setInterval> | null;
+  resyncAckTimer: ReturnType<typeof setTimeout> | null;
 }
 
 // ── Per-workspace subscription data (no socket) ─────────────────────
@@ -68,6 +75,7 @@ class WsTransport {
     reconnectTimer: null,
     lastPongAt: 0,
     heartbeatTimer: null,
+    resyncAckTimer: null,
   };
   private subscriptions = new Map<string, WorkspaceSubscription>();
   private subscribedWorkspaceIds = new Set<string>();
@@ -127,7 +135,9 @@ class WsTransport {
   /**
    * Replace the hub socket and replay every subscribed workspace bootstrap.
    * The promise resolves only after the backend confirms that the serialized
-   * bootstrap finished on the fresh connection.
+   * bootstrap finished on the fresh connection. It rejects with a TimeoutError
+   * when an open socket goes RESYNC_ACK_TIMEOUT_MS without that confirmation;
+   * while no socket can open, it stays pending and the reconnect loop retries.
    */
   requestFullResync(signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) {
@@ -349,8 +359,12 @@ class WsTransport {
     const query = authToken ? `?token=${encodeURIComponent(authToken)}` : "";
     const ws = new WebSocket(`${wsHost}/ws/hub${query}`);
     this.hub.ws = ws;
+    const connectTimer = setTimeout(() => {
+      if (this.hub.ws === ws && ws.readyState === WebSocket.CONNECTING) ws.close();
+    }, CONNECT_TIMEOUT_MS);
 
     ws.onopen = () => {
+      clearTimeout(connectTimer);
       if (this.hub.ws !== ws) return;
       const isReconnect = this.hub.reconnectAttempt > 0;
       this.hub.reconnectAttempt = 0;
@@ -370,6 +384,12 @@ class WsTransport {
       }
       this.setHubStatus("connected");
       const pending = this.pendingFullResync;
+      if (pending) {
+        this.clearResyncAckTimer();
+        this.hub.resyncAckTimer = setTimeout(() => {
+          this.rejectPendingFullResync(new DOMException("Hive sync timed out.", "TimeoutError"));
+        }, RESYNC_ACK_TIMEOUT_MS);
+      }
       this.sendSyncWorkspaces(pending
         ? { forceBootstrap: true, requestId: pending.requestId }
         : undefined);
@@ -398,7 +418,10 @@ class WsTransport {
     };
 
     ws.onclose = () => {
+      clearTimeout(connectTimer);
       if (this.hub.ws !== ws) return;
+      // The retried socket re-arms the acknowledgement window once it opens.
+      this.clearResyncAckTimer();
       this.stopHeartbeat();
       this.hub.ws = null;
       this.setHubStatus("disconnected");
@@ -468,9 +491,17 @@ class WsTransport {
       : new DOMException("Full resync cancelled", "AbortError");
   }
 
+  private clearResyncAckTimer(): void {
+    if (this.hub.resyncAckTimer) {
+      clearTimeout(this.hub.resyncAckTimer);
+      this.hub.resyncAckTimer = null;
+    }
+  }
+
   private resolvePendingFullResync(): void {
     const pending = this.pendingFullResync;
     if (!pending) return;
+    this.clearResyncAckTimer();
     this.pendingFullResync = null;
     if (pending.signal && pending.abortListener) {
       pending.signal.removeEventListener("abort", pending.abortListener);
@@ -481,6 +512,7 @@ class WsTransport {
   private rejectPendingFullResync(reason: Error): void {
     const pending = this.pendingFullResync;
     if (!pending) return;
+    this.clearResyncAckTimer();
     this.pendingFullResync = null;
     if (pending.signal && pending.abortListener) {
       pending.signal.removeEventListener("abort", pending.abortListener);
@@ -545,6 +577,7 @@ class WsTransport {
 
   private teardownHub(): void {
     this.stopHeartbeat();
+    this.clearResyncAckTimer();
     if (this.hub.reconnectTimer) {
       clearTimeout(this.hub.reconnectTimer);
       this.hub.reconnectTimer = null;

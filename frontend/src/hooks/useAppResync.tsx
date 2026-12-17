@@ -10,7 +10,6 @@ import { prefetchModelCatalog } from "@/hooks/useModels";
 
 export const FULL_RESYNC_AFTER_MS = 5 * 60 * 1000;
 export const CLOCK_CHECK_INTERVAL_MS = 30 * 1000;
-export const RESYNC_TIMEOUT_MS = 10 * 1000;
 
 function showSyncFailureToast() {
   toast.custom(
@@ -45,18 +44,6 @@ export function useAppResync(): boolean {
     abortRef.current = abortController;
     setIsResyncing(true);
 
-    const timeoutId = window.setTimeout(() => {
-      abortController.abort(new DOMException("Hive sync timed out.", "TimeoutError"));
-    }, RESYNC_TIMEOUT_MS);
-
-    const abortPromise = new Promise<never>((_, reject) => {
-      abortController.signal.addEventListener(
-        "abort",
-        () => reject(abortController.signal.reason),
-        { once: true },
-      );
-    });
-
     void queryClient
       .refetchQueries({ type: "active" }, { throwOnError: true })
       .catch((error) => {
@@ -65,10 +52,10 @@ export function useAppResync(): boolean {
 
     queryClient.removeQueries({ type: "inactive" });
 
-    const operation = Promise.race([
-      wsTransport.requestFullResync(abortController.signal),
-      abortPromise,
-    ]).then(
+    // The transport owns the deadline: it only runs while a socket is open, so
+    // a network that is slow to come back after a wake keeps "Syncing…" up
+    // instead of reporting a failure.
+    const operation = wsTransport.requestFullResync(abortController.signal).then(
       () => {
         void Promise.resolve()
           .then(() => reconnectActivePtyTerminals())
@@ -97,7 +84,6 @@ export function useAppResync(): boolean {
       },
     )
       .finally(() => {
-        window.clearTimeout(timeoutId);
         if (abortRef.current === abortController) abortRef.current = null;
         if (resyncRef.current === operation) resyncRef.current = null;
         if (mountedRef.current) setIsResyncing(false);

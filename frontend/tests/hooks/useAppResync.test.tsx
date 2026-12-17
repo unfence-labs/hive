@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CLOCK_CHECK_INTERVAL_MS,
   FULL_RESYNC_AFTER_MS,
-  RESYNC_TIMEOUT_MS,
   useAppResync,
 } from "@/hooks/useAppResync";
 import { createWrapper } from "../test-utils";
@@ -146,7 +145,7 @@ describe("useAppResync", () => {
     expect(mocks.requestFullResync).toHaveBeenCalledTimes(1);
   });
 
-  it("unblocks the app and offers manual reload after a timeout", async () => {
+  it("keeps syncing without a toast while the hub has not answered yet", async () => {
     let resyncSignal: AbortSignal | undefined;
     mocks.requestFullResync.mockImplementation((signal) => {
       resyncSignal = signal;
@@ -154,8 +153,6 @@ describe("useAppResync", () => {
     });
     const { queryClient, wrapper } = createWrapper();
     vi.spyOn(queryClient, "refetchQueries").mockResolvedValue();
-    const cancel = vi.spyOn(queryClient, "cancelQueries").mockResolvedValue();
-    vi.spyOn(console, "warn").mockImplementation(() => {});
     const { result } = renderHook(() => useAppResync(), { wrapper });
 
     act(() => window.dispatchEvent(new Event("blur")));
@@ -163,14 +160,13 @@ describe("useAppResync", () => {
     act(() => window.dispatchEvent(new Event("focus")));
     expect(result.current).toBe(true);
 
-    await act(async () => vi.advanceTimersByTime(RESYNC_TIMEOUT_MS));
+    // A network that is slow to return after a wake is not a sync failure:
+    // the transport owns the deadline and only runs it once a socket is open.
+    await act(async () => vi.advanceTimersByTime(60_000));
 
-    expect(resyncSignal?.aborted).toBe(true);
-    expect(cancel).not.toHaveBeenCalled();
-    expect(result.current).toBe(false);
-    expect(mocks.reconnectActivePtyTerminals).not.toHaveBeenCalled();
-    expect(mocks.reconnectActiveBrowserStreams).not.toHaveBeenCalled();
-    expect(mocks.toastCustom).toHaveBeenCalledTimes(1);
+    expect(resyncSignal?.aborted).toBe(false);
+    expect(result.current).toBe(true);
+    expect(mocks.toastCustom).not.toHaveBeenCalled();
   });
 
   it("completes the hub resync when an active REST query fails", async () => {
