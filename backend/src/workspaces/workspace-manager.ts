@@ -3,6 +3,7 @@ import { readdir, readFile, stat, mkdir, writeFile, rename, rm } from "node:fs/p
 import { join, resolve } from "node:path";
 import { nanoid } from "nanoid";
 import { git } from "../utils/git.js";
+import { invalidateFavicon } from "../utils/repo-favicon.js";
 import { commitIdentityArgs } from "../utils/git-identity.js";
 import {
   addWorktreeFromBranch,
@@ -178,6 +179,8 @@ async function addWorktreeOnBranch(
       try {
         await git(["merge-base", "--is-ancestor", `refs/heads/${branch}`, fetchedRef], bare);
         await git(["update-ref", `refs/heads/${branch}`, fetchedRef], bare);
+        // The branch may be the default one (the API accepts it).
+        invalidateFavicon(bare);
       } catch {
         // Diverged or unrelated — keep the local ref as-is.
       }
@@ -947,6 +950,9 @@ export async function mergeWorkspace(
     const { stdout: mergeHash } = await git(["rev-parse", "HEAD"], tempPath);
     await git(["update-ref", `refs/heads/${defaultBranch}`, mergeHash], bare);
   } finally {
+    // The merge in the temp worktree already moved the default branch, even
+    // when a later step fails.
+    invalidateFavicon(bare);
     // Cleanup temp worktree
     await removeWorktreeOrDeleteDirectory(bare, tempPath);
   }

@@ -747,6 +747,20 @@ struct ConversationStoreSessionTests {
     }
 
     @Test @MainActor
+    func pingEncodesTypeOnlyAndPongDecodes() throws {
+        let data = try JSONEncoder().encode(HubIncoming.ping)
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        #expect(object?.count == 1)
+        #expect(object?["type"] as? String == "ping")
+
+        let pong = try JSONDecoder().decode(HubOutgoing.self, from: Data(#"{"type":"pong"}"#.utf8))
+        guard case .pong = pong else {
+            Issue.record("Expected pong")
+            return
+        }
+    }
+
+    @Test @MainActor
     func requestStreamSnapshotsEncodesTypeOnly() throws {
         let message = WsIncoming.requestStreamSnapshots
         let data = try JSONEncoder().encode(message)

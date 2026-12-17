@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { wsTransport } from "@/lib/ws-transport";
+import { CONNECT_TIMEOUT_MS, RESYNC_ACK_TIMEOUT_MS, wsTransport } from "@/lib/ws-transport";
 import { replaceConnection } from "@/hooks/useConnection";
 import type { WsOutgoing, HubOutgoing } from "@/types";
 
@@ -260,6 +260,102 @@ describe("wsTransport", () => {
     await expect(result).resolves.toBeUndefined();
   });
 
+  it("keeps a full resync pending while no socket opens, then times out an unacknowledged open socket", async () => {
+    wsTransport.connect("ws-1");
+    MockWebSocket.instances[0]!.open();
+
+    const result = wsTransport.requestFullResync();
+    let outcome: unknown = "pending";
+    result.then(() => { outcome = "resolved"; }, (error: unknown) => { outcome = error; });
+
+    // Sockets that never open (network still down after a wake) are not a failure.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(outcome).toBe("pending");
+
+    MockWebSocket.instances.at(-1)!.open();
+    await vi.advanceTimersByTimeAsync(RESYNC_ACK_TIMEOUT_MS - 1);
+    expect(outcome).toBe("pending");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome).toMatchObject({ name: "TimeoutError" });
+  });
+
+  it("restarts the acknowledgement window when the socket drops mid-resync", async () => {
+    wsTransport.connect("ws-1");
+    MockWebSocket.instances[0]!.open();
+
+    const result = wsTransport.requestFullResync();
+    let outcome: unknown = "pending";
+    result.then(() => { outcome = "resolved"; }, (error: unknown) => { outcome = error; });
+    const fresh = MockWebSocket.instances[1]!;
+    fresh.open();
+    await vi.advanceTimersByTimeAsync(RESYNC_ACK_TIMEOUT_MS - 1_000);
+    fresh.close();
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    MockWebSocket.instances[2]!.open();
+    // The first socket's window would have expired by now: it was cleared.
+    await vi.advanceTimersByTimeAsync(RESYNC_ACK_TIMEOUT_MS - 1);
+    expect(outcome).toBe("pending");
+    // The retried socket armed its own window.
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome).toMatchObject({ name: "TimeoutError" });
+  });
+
+  it("opens a pending retry early without letting it replace that socket", async () => {
+    wsTransport.connect("ws-1");
+    MockWebSocket.instances[0]!.open();
+
+    const result = wsTransport.requestFullResync();
+    // The resync socket fails before opening: a retry is scheduled in 2s.
+    MockWebSocket.instances[1]!.close();
+    await vi.advanceTimersByTimeAsync(500);
+
+    // A subscription change connects right away instead of waiting.
+    const reconnectListener = vi.fn();
+    wsTransport.onReconnect("ws-1", reconnectListener);
+    wsTransport.syncWorkspaces(["ws-1", "ws-2"]);
+    const early = MockWebSocket.instances[2]!;
+    early.open();
+    expect(reconnectListener).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(MockWebSocket.instances).toHaveLength(3);
+    const sync = early.sent
+      .map((message) => JSON.parse(message) as { type?: string; requestId?: string })
+      .find((message) => message.requestId);
+    early.hubLevelMessage({ type: "sync_complete", requestId: sync!.requestId! });
+
+    await expect(result).resolves.toBeUndefined();
+  });
+
+  it("tears down a closing socket before a subscription change replaces it", async () => {
+    wsTransport.connect("ws-1");
+    MockWebSocket.instances[0]!.open();
+
+    const result = wsTransport.requestFullResync();
+    let outcome: unknown = "pending";
+    result.then(() => { outcome = "resolved"; }, (error: unknown) => { outcome = error; });
+    const closing = MockWebSocket.instances[1]!;
+    closing.open();
+    await vi.advanceTimersByTimeAsync(RESYNC_ACK_TIMEOUT_MS - 1_000);
+
+    // The socket is closing but its onclose has not run yet.
+    closing.readyState = MockWebSocket.CLOSING;
+    wsTransport.syncWorkspaces(["ws-1", "ws-2"]);
+    const replacement = MockWebSocket.instances[2]!;
+
+    // The closing socket's acknowledgement window must not fire.
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(outcome).toBe("pending");
+
+    replacement.open();
+    const sync = replacement.sent
+      .map((message) => JSON.parse(message) as { requestId?: string })
+      .find((message) => message.requestId);
+    replacement.hubLevelMessage({ type: "sync_complete", requestId: sync!.requestId! });
+    await expect(result).resolves.toBeUndefined();
+  });
+
   it("can complete a full resync when no workspaces are subscribed", async () => {
     wsTransport.syncWorkspaces([]);
     MockWebSocket.instances[0]!.open();
@@ -507,6 +603,30 @@ describe("wsTransport", () => {
 
     vi.advanceTimersByTime(1000);
     expect(MockWebSocket.instances).toHaveLength(2);
+  });
+
+  it("abandons a socket stuck connecting and retries", () => {
+    wsTransport.connect("ws-1");
+    const stuck = MockWebSocket.instances[0]!;
+
+    vi.advanceTimersByTime(CONNECT_TIMEOUT_MS - 1);
+    expect(stuck.readyState).toBe(MockWebSocket.CONNECTING);
+    vi.advanceTimersByTime(1);
+    expect(stuck.readyState).toBe(MockWebSocket.CLOSED);
+    expect(wsTransport.getStatus("ws-1")).toBe("disconnected");
+
+    vi.advanceTimersByTime(1000);
+    expect(MockWebSocket.instances).toHaveLength(2);
+  });
+
+  it("keeps an opened socket past the connect timeout", () => {
+    wsTransport.connect("ws-1");
+    const socket = MockWebSocket.instances[0]!;
+    socket.open();
+
+    vi.advanceTimersByTime(CONNECT_TIMEOUT_MS);
+    expect(socket.readyState).toBe(MockWebSocket.OPEN);
+    expect(MockWebSocket.instances).toHaveLength(1);
   });
 
   it("re-sends sync_workspaces on reconnect", () => {
@@ -956,10 +1076,12 @@ describe("wsTransport", () => {
       const socket = MockWebSocket.instances[0]!;
       socket.open();
 
-      // Silent past HEARTBEAT_INTERVAL_MS + PONG_TIMEOUT_MS (25s + 10s).
-      vi.advanceTimersByTime(60_000);
+      // Silent past HEARTBEAT_INTERVAL_MS + PONG_TIMEOUT_MS (25s + 10s): the
+      // second heartbeat tick (50s) replaces the socket.
+      vi.advanceTimersByTime(50_000);
 
       expect(MockWebSocket.instances).toHaveLength(2);
+      expect(socket.readyState).toBe(MockWebSocket.CLOSED);
     });
 
     it("ignores pong frames (does not forward them as workspace events)", () => {

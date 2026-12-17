@@ -625,6 +625,11 @@ private final class HubConnection: HubConnectionClient {
         startReceiving()
         startPinging()
 
+        // The backend answers this ping before the (slower) workspace bootstrap,
+        // so the first received frame marks the hub connected as soon as the
+        // socket is actually open.
+        Task { await send(.ping) }
+
         // Send sync_workspaces to subscribe to all tracked workspaces
         if let monitor {
             sendSync(monitor.currentSyncPayload)

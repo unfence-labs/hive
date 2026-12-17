@@ -1,5 +1,6 @@
 import { rm } from "node:fs/promises";
 import { git } from "./git.js";
+import { invalidateFavicon } from "./repo-favicon.js";
 
 export function isMissingOrNotGitRepositoryError(err: unknown): boolean {
   if (typeof err === "object" && err !== null && "code" in err) {
@@ -32,6 +33,7 @@ export async function addWorktreeWithNewBranch(
 }
 
 export async function refreshWorktreeToRemoteBranch(
+  bareRepoPath: string,
   workspacePath: string,
   branch: string,
 ): Promise<void> {
@@ -44,6 +46,9 @@ export async function refreshWorktreeToRemoteBranch(
     // FETCH_HEAD still points to the freshly fetched remote commit.
     await git(["reset", "--hard", "FETCH_HEAD"], workspacePath);
   }
+  // The reset moved the branch shared with the bare repo, even if the clean
+  // below fails.
+  invalidateFavicon(bareRepoPath);
   await git(["clean", "-ffdx"], workspacePath);
 }
 

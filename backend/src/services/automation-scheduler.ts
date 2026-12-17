@@ -347,7 +347,7 @@ export class AutomationScheduler {
         await git(["status", "--porcelain"], wsPath);
         // Exists — update to latest
         const defaultBranch = await resolveDefaultBranch(bareRepo);
-        await refreshWorktreeToRemoteBranch(wsPath, defaultBranch);
+        await refreshWorktreeToRemoteBranch(bareRepo, wsPath, defaultBranch);
         return { workspacePath: wsPath, defaultBranch };
       } catch (err) {
         // Only treat "not a git repo" / missing directory as "needs worktree creation"
@@ -357,7 +357,7 @@ export class AutomationScheduler {
         const defaultBranch = await resolveDefaultBranch(bareRepo);
         await addWorktreeFromBranch(bareRepo, wsPath, defaultBranch);
         // Ensure first-run worktree also starts from latest remote state.
-        await refreshWorktreeToRemoteBranch(wsPath, defaultBranch);
+        await refreshWorktreeToRemoteBranch(bareRepo, wsPath, defaultBranch);
         return { workspacePath: wsPath, defaultBranch };
       }
     } else {

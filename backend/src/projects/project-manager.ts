@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { rm, mkdir, writeFile } from "node:fs/promises";
 import { nanoid } from "nanoid";
 import { git } from "../utils/git.js";
+import { invalidateFavicon } from "../utils/repo-favicon.js";
 import {
   createGitHubRepository,
   deleteGitHubRepository,
@@ -182,4 +183,5 @@ export async function fetchProject(
   if (!state.url) throw new Error("Project has no remote — nothing to fetch");
   const bare = bareRepoPath(dataDir, projectId);
   await git(["fetch", "--all"], bare);
+  invalidateFavicon(bare);
 }
