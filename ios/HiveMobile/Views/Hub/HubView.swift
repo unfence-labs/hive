@@ -1,11 +1,15 @@
 import SwiftUI
 
 private enum HubLayout {
-    static let projectIndent: CGFloat = 16
-    static let workspaceIndent: CGFloat = projectIndent + 16
-    static let projectIconCenterX: CGFloat = 10
-    static let sectionGuideX: CGFloat = 5
-    static let projectGuideX: CGFloat = projectIndent + projectIconCenterX
+    /// Matches the folder card's inner padding, so project avatars, workspace
+    /// dots, and titles line up with the folder icon and title.
+    static let rowIndent: CGFloat = HiveSpacing.md
+    /// Center of the project avatar and workspace status column.
+    static let guideX = HubProjectIcon.size / 2
+    /// Leading of project and workspace titles: avatar column plus spacing.
+    static let titleInset = HubProjectIcon.size + HiveSpacing.sm
+    /// Space between the avatar and the start of its guide.
+    static let guideGapBelowAvatar: CGFloat = 3
 }
 
 struct HubView: View {
@@ -321,8 +325,7 @@ struct HubView: View {
         )
         .hubTreeRow(
             gap: isFirst ? HiveSpacing.sm : HiveSpacing.xs,
-            indent: HubLayout.projectIndent,
-            guides: [HubTreeGuide(x: HubLayout.sectionGuideX, continuesFromAbove: !isFirst)]
+            guide: expanded && !project.workspaces.isEmpty ? .belowAvatar : nil
         )
 
         if expanded {
@@ -330,14 +333,18 @@ struct HubView: View {
                 Text("No active workspaces")
                     .font(.caption)
                     .foregroundStyle(WhisperColor.textMuted)
+                    .padding(.leading, HubLayout.titleInset)
                     .padding(.vertical, HiveSpacing.xs)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .hubWorkspaceTreeRow(isFirst: true)
+                    .hubTreeRow(gap: HiveSpacing.xs, guide: nil)
             } else {
                 let workspaces = sortedWorkspaces(project.workspaces)
                 ForEach(workspaces) { workspace in
                     workspaceRow(workspace)
-                        .hubWorkspaceTreeRow(isFirst: workspace.id == workspaces.first?.id)
+                        .hubTreeRow(
+                            gap: HiveSpacing.xs,
+                            guide: workspace.id == workspaces.last?.id ? .endsAtDot : .through
+                        )
                 }
             }
         }
@@ -578,39 +585,52 @@ private struct HubUnreachableState: View {
     }
 }
 
-/// A vertical tree guide drawn in one Hub row. A guide that continues from
-/// the row above spans the row's top gap; one that starts here begins at the
-/// row content.
-private struct HubTreeGuide {
-    let x: CGFloat
-    let continuesFromAbove: Bool
+/// The part of a project's tree guide drawn in one Hub row. The guide runs
+/// from under the project avatar through its workspaces' status dots, and
+/// rows carry their top gap so consecutive segments join.
+private enum HubTreeGuide {
+    /// Project row: from just under the avatar to the row bottom.
+    case belowAvatar
+    /// Workspace row: the full row height.
+    case through
+    /// Last workspace row: from the row top to its status dot.
+    case endsAtDot
 }
 
 private extension View {
-    func hubTreeRow(gap: CGFloat, indent: CGFloat, guides: [HubTreeGuide]) -> some View {
-        padding(.leading, indent)
-            .padding(.top, gap)
-            .overlay(alignment: .topLeading) {
-                ForEach(guides, id: \.x) { guide in
-                    Rectangle()
-                        .fill(WhisperColor.hubStructure)
-                        .frame(width: 1)
-                        .padding(.top, guide.continuesFromAbove ? 0 : gap)
-                        .padding(.leading, guide.x)
+    func hubTreeRow(gap: CGFloat, guide: HubTreeGuide?) -> some View {
+        background(alignment: .topLeading) {
+            if guide == .belowAvatar {
+                // Two flexible halves: the line starts at the avatar center,
+                // pushed down past the avatar.
+                VStack(alignment: .leading, spacing: 0) {
+                    Color.clear
+                    hubGuideLine
+                        .padding(.top, HubProjectIcon.size / 2 + HubLayout.guideGapBelowAvatar)
                 }
             }
+        }
+        .padding(.top, gap)
+        .background(alignment: .topLeading) {
+            switch guide {
+            case .through:
+                hubGuideLine
+            case .endsAtDot:
+                hubGuideLine
+                    .frame(height: gap + HubWorkspaceRow.statusCenterY)
+            case .belowAvatar, nil:
+                EmptyView()
+            }
+        }
+        .padding(.leading, HubLayout.rowIndent)
     }
+}
 
-    func hubWorkspaceTreeRow(isFirst: Bool) -> some View {
-        hubTreeRow(
-            gap: HiveSpacing.xs,
-            indent: HubLayout.workspaceIndent,
-            guides: [
-                HubTreeGuide(x: HubLayout.sectionGuideX, continuesFromAbove: true),
-                HubTreeGuide(x: HubLayout.projectGuideX, continuesFromAbove: !isFirst)
-            ]
-        )
-    }
+private var hubGuideLine: some View {
+    Rectangle()
+        .fill(WhisperColor.hubStructure)
+        .frame(width: 1)
+        .padding(.leading, HubLayout.guideX - 0.5)
 }
 
 #Preview {

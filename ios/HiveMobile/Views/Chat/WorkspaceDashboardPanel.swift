@@ -77,6 +77,9 @@ struct WorkspaceDashboardPanel: View {
     let isStreaming: Bool
     let hasUnread: Bool
     let scriptsLoadFailed: Bool
+    /// Script count last seen for this workspace's project, so the loading
+    /// placeholder already takes the final height.
+    var expectedScriptCount: Int? = nil
     let onScriptAction: (ScriptDashboardAction) -> Void
     var onScriptOpen: ((ScriptLogDestination) -> Void)? = nil
     var onDiffTap: ((String) -> Void)? = nil
@@ -126,6 +129,16 @@ struct WorkspaceDashboardPanel: View {
         max(0, scriptSummaries.count - visibleScripts.count)
     }
 
+    /// Up to three scripts plus a "+N more" token, and at least one token so a
+    /// project without scripts reserves the empty line's height.
+    private var placeholderTokenCount: Int {
+        min(max(expectedScriptCount ?? 2, 1), 4)
+    }
+
+    static func scriptCount(in response: WorkspaceScriptsResponse) -> Int {
+        ScriptDashboardSummary.build(config: response.config, apiStatus: [:], liveStatus: [:]).count
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: HiveSpacing.lg) {
             header
@@ -149,19 +162,19 @@ struct WorkspaceDashboardPanel: View {
     private var header: some View {
         HStack(alignment: .top, spacing: HiveSpacing.md) {
             VStack(alignment: .leading, spacing: 6) {
+                // One line each, always present: the branch and sync info
+                // arrive after the push and must only change in place.
                 Text(branchName)
                     .font(WhisperFont.mono(17, weight: .semibold))
                     .foregroundStyle(WhisperColor.text)
-                    .lineLimit(2)
+                    .lineLimit(1)
                     .truncationMode(.middle)
 
-                if !baseRefText.isEmpty {
-                    Text(baseRefText)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(WhisperColor.textMuted)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
+                Text(baseRefText.isEmpty ? " " : baseRefText)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(WhisperColor.textMuted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
 
             Spacer(minLength: HiveSpacing.sm)
@@ -213,18 +226,15 @@ struct WorkspaceDashboardPanel: View {
             if scriptsLoadFailed {
                 DashboardEmptyLine(text: "Script status unavailable", color: WhisperColor.warningForeground)
             } else if scriptsResponse == nil {
-                DashboardEmptyLine(text: "Loading scripts", color: WhisperColor.textMuted)
+                scriptsGrid {
+                    ForEach(0..<placeholderTokenCount, id: \.self) { _ in
+                        ScriptTokenPlaceholder()
+                    }
+                }
             } else if scriptSummaries.isEmpty {
                 DashboardEmptyLine(text: "No scripts configured", color: WhisperColor.textMuted)
             } else {
-                LazyVGrid(
-                    columns: [
-                        GridItem(.flexible(), spacing: HiveSpacing.sm),
-                        GridItem(.flexible(), spacing: HiveSpacing.sm)
-                    ],
-                    alignment: .leading,
-                    spacing: HiveSpacing.sm
-                ) {
+                scriptsGrid {
                     ForEach(visibleScripts) { script in
                         Button {
                             onScriptOpen?(script.logDestination(workspace: workspace))
@@ -250,6 +260,19 @@ struct WorkspaceDashboardPanel: View {
                 }
             }
         }
+        .animation(.easeOut(duration: 0.2), value: scriptsResponse == nil)
+    }
+
+    private func scriptsGrid<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        LazyVGrid(
+            columns: [
+                GridItem(.flexible(), spacing: HiveSpacing.sm),
+                GridItem(.flexible(), spacing: HiveSpacing.sm)
+            ],
+            alignment: .leading,
+            spacing: HiveSpacing.sm,
+            content: content
+        )
     }
 
     private static let isoWithFractional: ISO8601DateFormatter = {
@@ -422,21 +445,29 @@ private struct DashboardRowDivider: View {
     }
 }
 
+private extension View {
+    /// Font, padding, and fill shared by every tile of the scripts block, so the
+    /// loading, empty, and loaded states all take the same height.
+    func scriptTileChrome() -> some View {
+        font(.caption.monospacedDigit().weight(.medium))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(WhisperColor.surfaceSubtle)
+            )
+    }
+}
+
 private struct DashboardEmptyLine: View {
     let text: String
     let color: Color
 
     var body: some View {
         Text(text)
-            .font(.caption.monospacedDigit().weight(.medium))
             .foregroundStyle(color)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, HiveSpacing.md)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(WhisperColor.surfaceSubtle)
-            )
+            .scriptTileChrome()
     }
 }
 
@@ -457,18 +488,24 @@ private struct ScriptStatusToken: View {
                 .foregroundStyle(script.color)
                 .lineLimit(1)
         }
-        .font(.caption.monospacedDigit().weight(.medium))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(WhisperColor.surfaceSubtle)
-        )
+        .scriptTileChrome()
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(script.color.opacity(script.status.state == .idle ? 0.10 : 0.22), lineWidth: 0.5)
         )
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Loading stand-in: an empty line of text in the tile chrome, so it takes a
+/// script token's height.
+private struct ScriptTokenPlaceholder: View {
+    var body: some View {
+        Text(verbatim: " ")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .scriptTileChrome()
+            .shimmer()
+            .accessibilityHidden(true)
     }
 }
 
@@ -497,15 +534,9 @@ private struct DashboardMoreToken: View {
 
     var body: some View {
         Text("+\(count) more")
-            .font(.caption.monospacedDigit().weight(.medium))
             .foregroundStyle(WhisperColor.textMuted)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(WhisperColor.surfaceSubtle)
-            )
+            .scriptTileChrome()
     }
 }
 

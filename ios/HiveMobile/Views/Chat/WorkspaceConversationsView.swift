@@ -31,6 +31,7 @@ struct WorkspaceConversationsView: View {
                 isStreaming: projectStore.statusMonitor.isStreaming(workspace.id),
                 hasUnread: projectStore.statusMonitor.hasUnreadSessions(workspace.id),
                 scriptsLoadFailed: scriptsLoadFailed,
+                expectedScriptCount: scriptCountKey.flatMap { UserDefaults.standard.object(forKey: $0) as? Int },
                 onScriptAction: { action in
                     guard !isPerformingScriptAction else { return }
                     pendingScriptAction = action
@@ -85,10 +86,22 @@ struct WorkspaceConversationsView: View {
         }
     }
 
+    /// Script count last seen in this project, persisted so the first visit
+    /// after a cold start sizes the loading placeholder. Each workspace reads
+    /// its own `hive.json`, so this is an estimate: workspaces of a project
+    /// usually share the config, and a mismatch only resizes the block once.
+    private var scriptCountKey: String? {
+        workspace.projectId.map { "workspace_script_count.\($0)" }
+    }
+
     private func loadScripts() async {
         do {
-            store.scripts = try await api.fetchWorkspaceScripts(workspaceId: workspace.id)
+            let scripts = try await api.fetchWorkspaceScripts(workspaceId: workspace.id)
+            store.scripts = scripts
             scriptsLoadFailed = false
+            if let scriptCountKey {
+                UserDefaults.standard.set(WorkspaceDashboardPanel.scriptCount(in: scripts), forKey: scriptCountKey)
+            }
         } catch is CancellationError {
             // View disappeared.
         } catch {
