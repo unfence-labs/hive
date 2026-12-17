@@ -445,22 +445,29 @@ private struct DashboardRowDivider: View {
     }
 }
 
+private extension View {
+    /// Font, padding, and fill shared by every tile of the scripts block, so the
+    /// loading, empty, and loaded states all take the same height.
+    func scriptTileChrome() -> some View {
+        font(.caption.monospacedDigit().weight(.medium))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(WhisperColor.surfaceSubtle)
+            )
+    }
+}
+
 private struct DashboardEmptyLine: View {
     let text: String
     let color: Color
 
     var body: some View {
         Text(text)
-            .font(.caption.monospacedDigit().weight(.medium))
             .foregroundStyle(color)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, HiveSpacing.md)
-            // Same height as a script token, so swapping states never resizes.
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(WhisperColor.surfaceSubtle)
-            )
+            .scriptTileChrome()
     }
 }
 
@@ -481,13 +488,7 @@ private struct ScriptStatusToken: View {
                 .foregroundStyle(script.color)
                 .lineLimit(1)
         }
-        .font(.caption.monospacedDigit().weight(.medium))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(WhisperColor.surfaceSubtle)
-        )
+        .scriptTileChrome()
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .stroke(script.color.opacity(script.status.state == .idle ? 0.10 : 0.22), lineWidth: 0.5)
@@ -496,26 +497,15 @@ private struct ScriptStatusToken: View {
     }
 }
 
-/// Loading stand-in with a script token's exact height: same font, padding,
-/// and dot column, with the text kept hidden.
+/// Loading stand-in: an empty line of text in the tile chrome, so it takes a
+/// script token's height.
 private struct ScriptTokenPlaceholder: View {
     var body: some View {
-        HStack(spacing: 7) {
-            Color.clear
-                .frame(width: 11, height: 11)
-            Text(verbatim: "setup")
-                .hidden()
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .font(.caption.monospacedDigit().weight(.medium))
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(WhisperColor.surfaceSubtle)
-        )
-        .shimmer()
-        .accessibilityHidden(true)
+        Text(verbatim: " ")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .scriptTileChrome()
+            .shimmer()
+            .accessibilityHidden(true)
     }
 }
 
@@ -544,15 +534,9 @@ private struct DashboardMoreToken: View {
 
     var body: some View {
         Text("+\(count) more")
-            .font(.caption.monospacedDigit().weight(.medium))
             .foregroundStyle(WhisperColor.textMuted)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(WhisperColor.surfaceSubtle)
-            )
+            .scriptTileChrome()
     }
 }
 

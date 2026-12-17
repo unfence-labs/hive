@@ -144,10 +144,13 @@ struct HubProjectRow: View {
 }
 
 struct HubWorkspaceRow: View {
+    private static let verticalPadding: CGFloat = 6
+    private static let statusTopPadding: CGFloat = 3
+    private static let statusSize: CGFloat = 14
+
     /// Vertical center of the status dot from the row top; the Hub tree guide
-    /// ends there on the last workspace of a project. Row vertical padding (6)
-    /// + status top padding (3) + half the 14pt status frame (7).
-    static let statusCenterY: CGFloat = 16
+    /// ends there on the last workspace of a project.
+    static let statusCenterY = verticalPadding + statusTopPadding + statusSize / 2
 
     let workspace: Workspace
     let monitor: HubStatusMonitor
@@ -167,10 +170,10 @@ struct HubWorkspaceRow: View {
             // Same width as the project avatar, so the dot sits on the project's
             // tree guide. The background disc cuts the guide around the dot.
             workspaceStatus
-                .frame(width: 14, height: 14)
+                .frame(width: Self.statusSize, height: Self.statusSize)
                 .background(WhisperColor.appBackground, in: Circle())
-                .frame(width: 20)
-                .padding(.top, 3)
+                .frame(width: HubProjectIcon.size)
+                .padding(.top, Self.statusTopPadding)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: HiveSpacing.sm) {
@@ -203,7 +206,7 @@ struct HubWorkspaceRow: View {
             }
         }
         .padding(.trailing, 2)
-        .padding(.vertical, 6)
+        .padding(.vertical, Self.verticalPadding)
         .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
@@ -247,7 +250,11 @@ private struct HubFolderIcon: View {
     }
 }
 
-private struct HubProjectIcon: View {
+struct HubProjectIcon: View {
+    /// Width of the avatar column, shared by the workspace status column so
+    /// both center on the project's tree guide.
+    static let size: CGFloat = 20
+
     let project: Project
     let activityState: HubActivityVisualState
 
@@ -258,7 +265,7 @@ private struct HubProjectIcon: View {
             HubActivityDot(state: activityState)
                 .offset(x: 3, y: -3)
         }
-        .frame(width: 20, height: 20)
+        .frame(width: Self.size, height: Self.size)
     }
 }
 

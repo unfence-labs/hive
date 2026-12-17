@@ -86,8 +86,10 @@ struct WorkspaceConversationsView: View {
         }
     }
 
-    /// Workspaces of a project share its scripts config, so its script count
-    /// sizes the loading placeholder on the next first visit.
+    /// Script count last seen in this project, persisted so the first visit
+    /// after a cold start sizes the loading placeholder. Each workspace reads
+    /// its own `hive.json`, so this is an estimate: workspaces of a project
+    /// usually share the config, and a mismatch only resizes the block once.
     private var scriptCountKey: String? {
         workspace.projectId.map { "workspace_script_count.\($0)" }
     }

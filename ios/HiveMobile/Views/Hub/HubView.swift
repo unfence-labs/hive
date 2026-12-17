@@ -4,10 +4,12 @@ private enum HubLayout {
     /// Matches the folder card's inner padding, so project avatars, workspace
     /// dots, and titles line up with the folder icon and title.
     static let rowIndent: CGFloat = HiveSpacing.md
-    /// Center of the 20pt project avatar and workspace status column.
-    static let guideX: CGFloat = 10
+    /// Center of the project avatar and workspace status column.
+    static let guideX = HubProjectIcon.size / 2
     /// Leading of project and workspace titles: avatar column plus spacing.
-    static let titleInset: CGFloat = 20 + HiveSpacing.sm
+    static let titleInset = HubProjectIcon.size + HiveSpacing.sm
+    /// Space between the avatar and the start of its guide.
+    static let guideGapBelowAvatar: CGFloat = 3
 }
 
 struct HubView: View {
@@ -600,11 +602,11 @@ private extension View {
         background(alignment: .topLeading) {
             if guide == .belowAvatar {
                 // Two flexible halves: the line starts at the avatar center,
-                // pushed down past the 20pt avatar.
+                // pushed down past the avatar.
                 VStack(alignment: .leading, spacing: 0) {
                     Color.clear
                     hubGuideLine
-                        .padding(.top, 13)
+                        .padding(.top, HubProjectIcon.size / 2 + HubLayout.guideGapBelowAvatar)
                 }
             }
         }
