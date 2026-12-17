@@ -9,8 +9,8 @@ export interface FaviconMetadata {
 
 // GET /api/projects needs the favicon of every project. Spawning `git ls-tree`
 // per project on each request blocks the event loop (spawn is synchronous), so
-// the lookup is memoized per bare repo — including "no favicon" — until a write
-// to the default branch invalidates it.
+// the lookup is memoized per bare repo, including "no favicon". Any code that
+// moves the default branch of a bare repo must call invalidateFavicon().
 const cache = new Map<string, Promise<FaviconMetadata | null>>();
 
 async function lookupFavicon(bare: string): Promise<FaviconMetadata | null> {
