@@ -6,6 +6,7 @@ import Foundation
 enum HubOutgoing: Decodable {
     case workspaceEvent(workspaceId: String, event: WsOutgoing)
     case syncComplete(requestId: String)
+    case pong
 
     init(workspaceId: String, event: WsOutgoing) {
         self = .workspaceEvent(workspaceId: workspaceId, event: event)
@@ -13,9 +14,15 @@ enum HubOutgoing: Decodable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        if try container.decodeIfPresent(String.self, forKey: .type) == "sync_complete" {
+        switch try container.decodeIfPresent(String.self, forKey: .type) {
+        case "sync_complete":
             self = .syncComplete(requestId: try container.decode(String.self, forKey: .requestId))
             return
+        case "pong":
+            self = .pong
+            return
+        default:
+            break
         }
         self = .workspaceEvent(
             workspaceId: try container.decode(String.self, forKey: .workspaceId),
@@ -38,6 +45,8 @@ enum HubIncoming: Encodable {
         requestId: String? = nil
     )
     case workspaceEvent(workspaceId: String, event: WsIncoming)
+    /// Application-level liveness probe; the backend answers `pong` immediately.
+    case ping
 
     func encode(to encoder: Encoder) throws {
         switch self {
@@ -56,6 +65,9 @@ enum HubIncoming: Encodable {
             var container = encoder.container(keyedBy: EventCodingKeys.self)
             try container.encode(workspaceId, forKey: .workspaceId)
             try container.encode(event, forKey: .event)
+        case .ping:
+            var container = encoder.container(keyedBy: SyncCodingKeys.self)
+            try container.encode("ping", forKey: .type)
         }
     }
 

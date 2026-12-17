@@ -12,7 +12,7 @@ struct ConnectionBanner: View {
 
     var body: some View {
         Group {
-            if showDisconnected, isServerConfigured, monitor.connectionState != .connected {
+            if showDisconnected, isServerConfigured, !isConnected {
                 Button {
                     monitor.reconnectNow()
                 } label: {
@@ -25,17 +25,24 @@ struct ConnectionBanner: View {
             }
         }
         .animation(.default, value: showDisconnected)
-        .task(id: monitor.connectionState == .connected) {
-            guard monitor.connectionState != .connected else {
-                showDisconnected = false
-                return
-            }
-            try? await Task.sleep(for: .seconds(3))
+        // Restart the grace period on every return to the foreground: the socket
+        // usually died while suspended, and a sleep started before suspension
+        // would otherwise expire the moment the app resumes.
+        .task(id: [isConnected, monitor.isAppActive]) {
+            showDisconnected = false
+            guard !isConnected, monitor.isAppActive else { return }
+            try? await Task.sleep(for: Self.gracePeriod)
             if !Task.isCancelled {
                 showDisconnected = true
             }
         }
     }
+
+    /// Covers a normal reconnect on resume (VPN wake-up plus handshake), so
+    /// the banner only reports a connection that really could not be made.
+    private static let gracePeriod: Duration = .seconds(4)
+
+    private var isConnected: Bool { monitor.connectionState == .connected }
 
     private func capsule(text: String, color: Color) -> some View {
         Text(text)
