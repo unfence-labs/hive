@@ -214,8 +214,10 @@ struct ConversationsSection<Header: View>: View {
     private func refreshContent(force: Bool = false) async {
         if !force, Date().timeIntervalSince(lastRefreshAt) < 0.5 { return }
         lastRefreshAt = Date()
+        // In parallel: the dashboard data must not wait for the session list.
+        async let extra: Void? = onExtraRefresh?()
         await loadSessions(reportsFailure: force)
-        await onExtraRefresh?()
+        _ = await extra
     }
 
     /// A failed background refresh silently keeps the list on screen (offline is

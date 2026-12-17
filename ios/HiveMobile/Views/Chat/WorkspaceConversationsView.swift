@@ -31,6 +31,7 @@ struct WorkspaceConversationsView: View {
                 isStreaming: projectStore.statusMonitor.isStreaming(workspace.id),
                 hasUnread: projectStore.statusMonitor.hasUnreadSessions(workspace.id),
                 scriptsLoadFailed: scriptsLoadFailed,
+                expectedScriptCount: scriptCountKey.flatMap { UserDefaults.standard.object(forKey: $0) as? Int },
                 onScriptAction: { action in
                     guard !isPerformingScriptAction else { return }
                     pendingScriptAction = action
@@ -85,10 +86,20 @@ struct WorkspaceConversationsView: View {
         }
     }
 
+    /// Workspaces of a project share its scripts config, so its script count
+    /// sizes the loading placeholder on the next first visit.
+    private var scriptCountKey: String? {
+        workspace.projectId.map { "workspace_script_count.\($0)" }
+    }
+
     private func loadScripts() async {
         do {
-            store.scripts = try await api.fetchWorkspaceScripts(workspaceId: workspace.id)
+            let scripts = try await api.fetchWorkspaceScripts(workspaceId: workspace.id)
+            store.scripts = scripts
             scriptsLoadFailed = false
+            if let scriptCountKey {
+                UserDefaults.standard.set(WorkspaceDashboardPanel.scriptCount(in: scripts), forKey: scriptCountKey)
+            }
         } catch is CancellationError {
             // View disappeared.
         } catch {

@@ -38,12 +38,7 @@ struct HubFolderHeader: View {
 
                 Spacer(minLength: HiveSpacing.sm)
 
-                Text("\(projectCount)")
-                    .font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(WhisperColor.textSecondary)
-                    .frame(minWidth: 18, alignment: .trailing)
-
-                Text("\(workspaceCount) ws")
+                Text(workspaceCountLabel(workspaceCount))
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(WhisperColor.textMuted)
             }
@@ -83,7 +78,7 @@ struct HubProjectRow: View {
                     VStack(alignment: .leading, spacing: 1) {
                         projectTitle
 
-                        Text("\(project.workspaces.count) workspaces")
+                        Text(workspaceCountLabel(project.workspaces.count))
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(WhisperColor.textMuted)
                     }
@@ -109,11 +104,10 @@ struct HubProjectRow: View {
                             .controlSize(.small)
                     } else {
                         Image(systemName: "plus")
-                            .font(.caption.weight(.semibold))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(WhisperColor.textSecondary)
                     }
                 }
-                .frame(width: 28, height: 28)
-                .background(WhisperColor.toolIconBg, in: Circle())
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
             } primaryAction: {
@@ -122,8 +116,10 @@ struct HubProjectRow: View {
             .menuStyle(.button)
             .buttonStyle(.plain)
             .menuOrder(.fixed)
-            // 44pt hit target around the 28pt circle, without changing the row layout.
-            .padding(-8)
+            // 44pt hit target that lays out as a narrow trailing column, so the
+            // glyph lines up with the workspace chevrons below.
+            .padding(.vertical, -8)
+            .padding(.horizontal, -16)
             .disabled(isCreatingWorkspace)
             .accessibilityLabel("Add workspace to \(displayName.plain)")
             .accessibilityAction(named: "New workspace from…", onAddWorkspaceFrom)
@@ -148,6 +144,11 @@ struct HubProjectRow: View {
 }
 
 struct HubWorkspaceRow: View {
+    /// Vertical center of the status dot from the row top; the Hub tree guide
+    /// ends there on the last workspace of a project. Row vertical padding (6)
+    /// + status top padding (3) + half the 14pt status frame (7).
+    static let statusCenterY: CGFloat = 16
+
     let workspace: Workspace
     let monitor: HubStatusMonitor
 
@@ -163,8 +164,12 @@ struct HubWorkspaceRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: HiveSpacing.sm) {
+            // Same width as the project avatar, so the dot sits on the project's
+            // tree guide. The background disc cuts the guide around the dot.
             workspaceStatus
                 .frame(width: 14, height: 14)
+                .background(WhisperColor.appBackground, in: Circle())
+                .frame(width: 20)
                 .padding(.top, 3)
 
             VStack(alignment: .leading, spacing: 3) {
@@ -197,7 +202,7 @@ struct HubWorkspaceRow: View {
                 .font(.caption2)
             }
         }
-        .padding(.horizontal, 2)
+        .padding(.trailing, 2)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
         .contentShape(Rectangle())
@@ -219,6 +224,10 @@ struct HubWorkspaceRow: View {
     }
 }
 
+private func workspaceCountLabel(_ count: Int) -> String {
+    "\(count) workspace\(count == 1 ? "" : "s")"
+}
+
 private struct HubFolderIcon: View {
     let isExpanded: Bool
     let activityState: HubActivityVisualState
@@ -227,6 +236,7 @@ private struct HubFolderIcon: View {
         ZStack(alignment: .topTrailing) {
             Image(systemName: isExpanded ? "folder.fill" : "folder")
                 .font(.subheadline.weight(.semibold))
+                .contentTransition(.symbolEffect(.replace))
                 .foregroundStyle(WhisperColor.textSecondary)
                 .frame(width: 20, height: 20)
 
