@@ -272,10 +272,11 @@ struct WorkspaceDashboardPanel: View {
                     }
 
                     if Self.isCollapsible(scriptCount: scriptSummaries.count) {
+                        // No animation: the toggle tile moves to the end while
+                        // new tiles fade into its slot, which overlapped texts.
                         Button {
-                            withAnimation(.easeOut(duration: 0.2)) {
-                                showsAllScripts.toggle()
-                            }
+                            Haptics.selection()
+                            showsAllScripts.toggle()
                         } label: {
                             if isCollapsed {
                                 DashboardMoreToken(hidden: hiddenScripts)

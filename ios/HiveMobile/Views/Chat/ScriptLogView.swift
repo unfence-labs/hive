@@ -58,10 +58,12 @@ struct ScriptLogView: View {
         VStack(spacing: 0) {
             header
             Divider().overlay(WhisperColor.separator)
-            if let serverError = streamer.serverError, !hasOutput {
-                streamErrorState(serverError)
-            } else if status.state == .idle && !hasOutput {
+            // An idle script has no process, so the server's "no process"
+            // error only confirms the empty state and must not replace it.
+            if status.state == .idle && !hasOutput {
                 emptyState
+            } else if let serverError = streamer.serverError, !hasOutput {
+                streamErrorState(serverError)
             } else {
                 transcript
             }
