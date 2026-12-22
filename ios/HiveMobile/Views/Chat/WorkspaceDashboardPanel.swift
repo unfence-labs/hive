@@ -574,29 +574,21 @@ private struct ScriptsToggleLabel: View {
         return nil
     }
 
-    private var showAllLabel: String { "Show all \(total)" }
-
     var body: some View {
         HStack(spacing: 6) {
             if let attention {
                 Text(attention.text)
                     .foregroundStyle(attention.color)
+                    .transition(.opacity)
             }
-            // Both labels always exist and only their opacity flips, so no
-            // frame ever resizes. Leading-aligned so "Show" never moves.
-            ZStack(alignment: .leading) {
-                Text(showAllLabel).opacity(isExpanded ? 0 : 1)
-                Text("Show less").opacity(isExpanded ? 1 : 0)
-            }
-            .foregroundStyle(WhisperColor.textMuted)
+            Text(isExpanded ? "Show less" : "Show all \(total)")
+                .foregroundStyle(WhisperColor.textMuted)
+                .contentTransition(.identity)
             Image(systemName: "chevron.down")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(WhisperColor.textMuted)
                 .rotationEffect(.degrees(isExpanded ? -180 : 0))
-                .animation(.snappy(duration: 0.28), value: isExpanded)
         }
-        // The text swaps instantly; only the chevron (re-enabled above) turns.
-        .transaction { $0.animation = nil }
         .font(.caption.monospacedDigit().weight(.medium))
         .lineLimit(1)
         // A 44pt-tall hit area without growing the header line.
