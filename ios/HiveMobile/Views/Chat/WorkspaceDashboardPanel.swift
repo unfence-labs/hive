@@ -583,8 +583,8 @@ private struct ScriptsToggleLabel: View {
                     .foregroundStyle(attention.color)
             }
             // Both labels always exist and only their opacity flips, so no
-            // frame ever resizes and the label cannot slide.
-            ZStack(alignment: .trailing) {
+            // frame ever resizes. Leading-aligned so "Show" never moves.
+            ZStack(alignment: .leading) {
                 Text(showAllLabel).opacity(isExpanded ? 0 : 1)
                 Text("Show less").opacity(isExpanded ? 1 : 0)
             }
