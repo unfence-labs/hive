@@ -11,8 +11,20 @@ struct WorkspaceConversationsView: View {
     @State private var pendingScriptAction: ScriptDashboardAction?
     @State private var isPerformingScriptAction = false
     @State private var scriptErrorMessage: String?
+    /// Whether the dashboard lists every script, remembered per project.
+    @AppStorage private var showsAllScripts: Bool
 
     private let api = APIClient()
+
+    init(workspace: Workspace, store: ConversationStore, navigationPath: Binding<NavigationPath>) {
+        self.workspace = workspace
+        self.store = store
+        _navigationPath = navigationPath
+        _showsAllScripts = AppStorage(
+            wrappedValue: false,
+            "workspace_scripts_expanded.\(workspace.projectId ?? workspace.id)"
+        )
+    }
 
     var body: some View {
         ConversationsSection(
@@ -32,6 +44,7 @@ struct WorkspaceConversationsView: View {
                 hasUnread: projectStore.statusMonitor.hasUnreadSessions(workspace.id),
                 scriptsLoadFailed: scriptsLoadFailed,
                 expectedScriptCount: scriptCountKey.flatMap { UserDefaults.standard.object(forKey: $0) as? Int },
+                showsAllScripts: $showsAllScripts,
                 onScriptAction: { action in
                     guard !isPerformingScriptAction else { return }
                     pendingScriptAction = action

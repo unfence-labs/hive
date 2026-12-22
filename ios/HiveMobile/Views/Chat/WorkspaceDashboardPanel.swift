@@ -2,6 +2,8 @@ import SwiftUI
 
 private enum DashboardMetrics {
     static let gitRowMinHeight: CGFloat = 36
+    /// Tiles the collapsed scripts block shows, the "+N more" tile included.
+    static let collapsedScriptTiles = 4
 }
 
 enum ScriptDashboardActionKind {
@@ -80,6 +82,7 @@ struct WorkspaceDashboardPanel: View {
     /// Script count last seen for this workspace's project, so the loading
     /// placeholder already takes the final height.
     var expectedScriptCount: Int? = nil
+    @Binding var showsAllScripts: Bool
     let onScriptAction: (ScriptDashboardAction) -> Void
     var onScriptOpen: ((ScriptLogDestination) -> Void)? = nil
     var onDiffTap: ((String) -> Void)? = nil
@@ -121,18 +124,32 @@ struct WorkspaceDashboardPanel: View {
         )
     }
 
+    /// A project with more scripts than collapsed tiles gets the "+N more" /
+    /// "Show less" toggle tile.
+    private static func isCollapsible(scriptCount: Int) -> Bool {
+        scriptCount > DashboardMetrics.collapsedScriptTiles
+    }
+
+    private var isCollapsed: Bool {
+        Self.isCollapsible(scriptCount: scriptSummaries.count) && !showsAllScripts
+    }
+
     private var visibleScripts: [ScriptDashboardSummary] {
-        Array(scriptSummaries.prefix(3))
+        isCollapsed
+            ? Array(scriptSummaries.prefix(DashboardMetrics.collapsedScriptTiles - 1))
+            : scriptSummaries
     }
 
-    private var hiddenScriptCount: Int {
-        max(0, scriptSummaries.count - visibleScripts.count)
+    private var hiddenScripts: [ScriptDashboardSummary] {
+        Array(scriptSummaries.dropFirst(visibleScripts.count))
     }
 
-    /// Up to three scripts plus a "+N more" token, and at least one token so a
-    /// project without scripts reserves the empty line's height.
+    /// The loaded block's tile count, and at least one token so a project
+    /// without scripts reserves the empty line's height.
     private var placeholderTokenCount: Int {
-        min(max(expectedScriptCount ?? 2, 1), 4)
+        let count = expectedScriptCount ?? 2
+        guard Self.isCollapsible(scriptCount: count) else { return max(count, 1) }
+        return showsAllScripts ? count + 1 : DashboardMetrics.collapsedScriptTiles
     }
 
     static func scriptCount(in response: WorkspaceScriptsResponse) -> Int {
@@ -254,8 +271,19 @@ struct WorkspaceDashboardPanel: View {
                         .accessibilityHint(script.action.title)
                     }
 
-                    if hiddenScriptCount > 0 {
-                        DashboardMoreToken(count: hiddenScriptCount)
+                    if Self.isCollapsible(scriptCount: scriptSummaries.count) {
+                        Button {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                showsAllScripts.toggle()
+                            }
+                        } label: {
+                            if isCollapsed {
+                                DashboardMoreToken(hidden: hiddenScripts)
+                            } else {
+                                DashboardShowLessToken()
+                            }
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -529,14 +557,56 @@ private struct ScriptStatusDot: View {
     }
 }
 
+/// Counts the hidden scripts and flags the ones that need attention, so a
+/// running or failed script never goes unnoticed while collapsed.
 private struct DashboardMoreToken: View {
-    let count: Int
+    let hidden: [ScriptDashboardSummary]
+
+    private var failedCount: Int {
+        hidden.filter { $0.status.state == .error }.count
+    }
+
+    private var runningCount: Int {
+        hidden.filter { $0.status.state == .running }.count
+    }
 
     var body: some View {
-        Text("+\(count) more")
-            .foregroundStyle(WhisperColor.textMuted)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .scriptTileChrome()
+        HStack(spacing: 7) {
+            Text("+\(hidden.count) more")
+                .foregroundStyle(WhisperColor.textMuted)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if failedCount > 0 {
+                Text("\(failedCount) fail")
+                    .foregroundStyle(.red)
+                    .lineLimit(1)
+            } else if runningCount > 0 {
+                Text("\(runningCount) run")
+                    .foregroundStyle(Color.accentColor)
+                    .lineLimit(1)
+            }
+        }
+        .scriptTileChrome()
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Shows every script")
+    }
+}
+
+private struct DashboardShowLessToken: View {
+    var body: some View {
+        HStack(spacing: 7) {
+            Text("Show less")
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Image(systemName: "chevron.up")
+                .font(.caption2.weight(.semibold))
+        }
+        .foregroundStyle(WhisperColor.textMuted)
+        .scriptTileChrome()
+        .contentShape(Rectangle())
     }
 }
 
@@ -785,16 +855,17 @@ private struct PullRequestDashboardSummary {
         ),
         scriptsResponse: WorkspaceScriptsResponse(
             config: HiveConfig(
-                scripts: HiveConfigScripts(setup: "npm install", run: ["dev": "npm run dev", "test": "npm test", "lint": "npm run lint"]),
+                scripts: HiveConfigScripts(setup: "npm install", run: ["dev": "npm run dev", "test": "npm test", "lint": "npm run lint", "worker": "npm run worker", "build": "npm run build"]),
                 port: nil
             ),
-            status: ["dev": ScriptStatusInfo(state: .running), "setup": ScriptStatusInfo(state: .done)]
+            status: ["dev": ScriptStatusInfo(state: .running), "setup": ScriptStatusInfo(state: .done), "worker": ScriptStatusInfo(state: .error, exitCode: 1)]
         ),
         liveScriptStatus: [:],
         prStatus: PrStatusResponse(pr: nil, error: nil),
         isStreaming: true,
         hasUnread: false,
         scriptsLoadFailed: false,
+        showsAllScripts: .constant(false),
         onScriptAction: { _ in },
         onScriptOpen: { _ in }
     )
