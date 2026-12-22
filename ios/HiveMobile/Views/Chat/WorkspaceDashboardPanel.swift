@@ -574,6 +574,8 @@ private struct ScriptsToggleLabel: View {
         return nil
     }
 
+    private var showAllLabel: String { "Show all \(total)" }
+
     var body: some View {
         HStack(spacing: 6) {
             if let attention {
@@ -581,9 +583,15 @@ private struct ScriptsToggleLabel: View {
                     .foregroundStyle(attention.color)
                     .transition(.opacity)
             }
-            Text(isExpanded ? "Show less" : "Show all \(total)")
-                .foregroundStyle(WhisperColor.textSecondary)
-                .contentTransition(.identity)
+            // Both labels are laid out and the visible one is drawn over them,
+            // so swapping never changes the width and the label stays put.
+            ZStack(alignment: .trailing) {
+                Text(showAllLabel).hidden()
+                Text("Show less").hidden()
+                Text(isExpanded ? "Show less" : showAllLabel)
+                    .contentTransition(.identity)
+            }
+            .foregroundStyle(WhisperColor.textMuted)
             Image(systemName: "chevron.down")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(WhisperColor.textMuted)
