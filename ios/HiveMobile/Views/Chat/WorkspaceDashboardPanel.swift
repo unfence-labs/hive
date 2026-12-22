@@ -2,8 +2,8 @@ import SwiftUI
 
 private enum DashboardMetrics {
     static let gitRowMinHeight: CGFloat = 36
-    /// Tiles the collapsed scripts block shows, the "+N more" tile included.
-    static let collapsedScriptTiles = 4
+    /// Scripts shown while the scripts block is collapsed: two full rows.
+    static let collapsedScriptCount = 4
 }
 
 enum ScriptDashboardActionKind {
@@ -87,6 +87,8 @@ struct WorkspaceDashboardPanel: View {
     var onScriptOpen: ((ScriptLogDestination) -> Void)? = nil
     var onDiffTap: ((String) -> Void)? = nil
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private var branchName: String {
         branchInfo?.name ?? workspace.branch
     }
@@ -124,20 +126,12 @@ struct WorkspaceDashboardPanel: View {
         )
     }
 
-    /// A project with more scripts than collapsed tiles gets the "+N more" /
-    /// "Show less" toggle tile.
-    private static func isCollapsible(scriptCount: Int) -> Bool {
-        scriptCount > DashboardMetrics.collapsedScriptTiles
-    }
-
-    private var isCollapsed: Bool {
-        Self.isCollapsible(scriptCount: scriptSummaries.count) && !showsAllScripts
+    private var isCollapsible: Bool {
+        scriptSummaries.count > DashboardMetrics.collapsedScriptCount
     }
 
     private var visibleScripts: [ScriptDashboardSummary] {
-        isCollapsed
-            ? Array(scriptSummaries.prefix(DashboardMetrics.collapsedScriptTiles - 1))
-            : scriptSummaries
+        showsAllScripts ? scriptSummaries : Array(scriptSummaries.prefix(DashboardMetrics.collapsedScriptCount))
     }
 
     private var hiddenScripts: [ScriptDashboardSummary] {
@@ -147,9 +141,8 @@ struct WorkspaceDashboardPanel: View {
     /// The loaded block's tile count, and at least one token so a project
     /// without scripts reserves the empty line's height.
     private var placeholderTokenCount: Int {
-        let count = expectedScriptCount ?? 2
-        guard Self.isCollapsible(scriptCount: count) else { return max(count, 1) }
-        return showsAllScripts ? count + 1 : DashboardMetrics.collapsedScriptTiles
+        let count = max(expectedScriptCount ?? 2, 1)
+        return showsAllScripts ? count : min(count, DashboardMetrics.collapsedScriptCount)
     }
 
     static func scriptCount(in response: WorkspaceScriptsResponse) -> Int {
@@ -238,7 +231,18 @@ struct WorkspaceDashboardPanel: View {
 
     private var scriptsBlock: some View {
         VStack(alignment: .leading, spacing: HiveSpacing.sm) {
-            DashboardSectionTitle(title: "Scripts")
+            // The toggle lives in the header so it never moves: expanding only
+            // adds rows below the visible tiles.
+            HStack(alignment: .firstTextBaseline) {
+                DashboardSectionTitle(title: "Scripts")
+                Spacer(minLength: HiveSpacing.sm)
+                if scriptsResponse != nil, isCollapsible {
+                    Button(action: toggleScripts) {
+                        ScriptsToggleLabel(isExpanded: showsAllScripts, total: scriptSummaries.count, hidden: hiddenScripts)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
 
             if scriptsLoadFailed {
                 DashboardEmptyLine(text: "Script status unavailable", color: WhisperColor.warningForeground)
@@ -269,27 +273,23 @@ struct WorkspaceDashboardPanel: View {
                         }
                         .accessibilityLabel("Open \(script.name) log")
                         .accessibilityHint(script.action.title)
-                    }
-
-                    if Self.isCollapsible(scriptCount: scriptSummaries.count) {
-                        // No animation: the toggle tile moves to the end while
-                        // new tiles fade into its slot, which overlapped texts.
-                        Button {
-                            Haptics.selection()
-                            showsAllScripts.toggle()
-                        } label: {
-                            if isCollapsed {
-                                DashboardMoreToken(hidden: hiddenScripts)
-                            } else {
-                                DashboardShowLessToken()
-                            }
-                        }
-                        .buttonStyle(.plain)
+                        .transition(.opacity)
                     }
                 }
             }
         }
         .animation(.easeOut(duration: 0.2), value: scriptsResponse == nil)
+    }
+
+    private func toggleScripts() {
+        Haptics.selection()
+        if reduceMotion {
+            showsAllScripts.toggle()
+        } else {
+            withAnimation(.snappy(duration: 0.28)) {
+                showsAllScripts.toggle()
+            }
+        }
     }
 
     private func scriptsGrid<Content: View>(@ViewBuilder content: () -> Content) -> some View {
@@ -558,56 +558,45 @@ private struct ScriptStatusDot: View {
     }
 }
 
-/// Counts the hidden scripts and flags the ones that need attention, so a
-/// running or failed script never goes unnoticed while collapsed.
-private struct DashboardMoreToken: View {
+/// "Show all 6" with a chevron that flips to "Show less". While collapsed it
+/// flags hidden scripts that failed or are running, so they never go unnoticed.
+private struct ScriptsToggleLabel: View {
+    let isExpanded: Bool
+    let total: Int
     let hidden: [ScriptDashboardSummary]
 
-    private var failedCount: Int {
-        hidden.filter { $0.status.state == .error }.count
-    }
-
-    private var runningCount: Int {
-        hidden.filter { $0.status.state == .running }.count
+    private var attention: (text: String, color: Color)? {
+        guard !isExpanded else { return nil }
+        let failed = hidden.filter { $0.status.state == .error }.count
+        if failed > 0 { return ("\(failed) fail", .red) }
+        let running = hidden.filter { $0.status.state == .running }.count
+        if running > 0 { return ("\(running) run", Color.accentColor) }
+        return nil
     }
 
     var body: some View {
-        HStack(spacing: 7) {
-            Text("+\(hidden.count) more")
-                .foregroundStyle(WhisperColor.textMuted)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            if failedCount > 0 {
-                Text("\(failedCount) fail")
-                    .foregroundStyle(.red)
-                    .lineLimit(1)
-            } else if runningCount > 0 {
-                Text("\(runningCount) run")
-                    .foregroundStyle(Color.accentColor)
-                    .lineLimit(1)
+        HStack(spacing: 6) {
+            if let attention {
+                Text(attention.text)
+                    .foregroundStyle(attention.color)
+                    .transition(.opacity)
             }
-        }
-        .scriptTileChrome()
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Shows every script")
-    }
-}
-
-private struct DashboardShowLessToken: View {
-    var body: some View {
-        HStack(spacing: 7) {
-            Text("Show less")
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            Image(systemName: "chevron.up")
+            Text(isExpanded ? "Show less" : "Show all \(total)")
+                .foregroundStyle(WhisperColor.textSecondary)
+                .contentTransition(.identity)
+            Image(systemName: "chevron.down")
                 .font(.caption2.weight(.semibold))
+                .foregroundStyle(WhisperColor.textMuted)
+                .rotationEffect(.degrees(isExpanded ? -180 : 0))
         }
-        .foregroundStyle(WhisperColor.textMuted)
-        .scriptTileChrome()
+        .font(.caption.monospacedDigit().weight(.medium))
+        .lineLimit(1)
+        // A 44pt-tall hit area without growing the header line.
+        .padding(.vertical, 12)
+        .padding(.leading, HiveSpacing.md)
         .contentShape(Rectangle())
+        .padding(.vertical, -12)
+        .accessibilityElement(children: .combine)
     }
 }
 
