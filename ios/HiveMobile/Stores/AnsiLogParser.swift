@@ -20,6 +20,14 @@ struct AnsiLine: Identifiable, Equatable {
     }
 }
 
+/// What a script log view shows, kept after it closes so reopening the
+/// script starts from the last output instead of a blank screen.
+struct ScriptLogSnapshot {
+    var lines: [AnsiLine] = []
+    var pending: AnsiLine?
+    var truncated = false
+}
+
 struct AnsiLogParser {
     static let maxLines = 2000
 

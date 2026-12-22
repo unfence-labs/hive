@@ -93,6 +93,8 @@ final class ConversationStore {
     /// they refresh. Nil until the first load.
     var sessionList: [SessionMetadata]?
     var scripts: WorkspaceScriptsResponse?
+    /// Last output shown per script id, so reopening a script log is instant.
+    @ObservationIgnored var scriptLogs: [String: ScriptLogSnapshot] = [:]
     /// Bumped by each list fetch, create and delete: a fetch applies only if
     /// nothing changed the list since it started, so a stale response never
     /// undoes a newer fetch or a local create/delete.
@@ -1078,6 +1080,7 @@ final class ConversationStore {
         serverHistory = serverHistory.filter { $0.key == keep }
         lastHistoryFetchAt = lastHistoryFetchAt.filter { $0.key == keep }
         cacheOrder = cacheOrder.filter { $0 == keep }
+        scriptLogs = [:]
     }
 
     /// Derive pending tool inputs from history — mirrors frontend's derivePendingToolInputsFromHistory.

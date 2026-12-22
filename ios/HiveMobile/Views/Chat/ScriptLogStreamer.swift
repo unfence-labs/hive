@@ -14,12 +14,26 @@ final class ScriptLogStreamer {
     private var receiveLoop: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     private var publishTask: Task<Void, Never>?
+    /// True from connect until the first control frame. The server sends the
+    /// whole buffered output before `ready` or `exit`, so the previous output
+    /// stays on screen until the replay is complete, then is swapped at once.
+    private var isReplaying = false
     private var intentionallyClosed = false
     private var streamEnded = false
     private var backoff: UInt64 = 1
 
     private var workspaceId = ""
     private var scriptType = ""
+
+    init(snapshot: ScriptLogSnapshot = ScriptLogSnapshot()) {
+        lines = snapshot.lines
+        pending = snapshot.pending
+        truncated = snapshot.truncated
+    }
+
+    var snapshot: ScriptLogSnapshot {
+        ScriptLogSnapshot(lines: lines, pending: pending, truncated: truncated)
+    }
 
     func start(workspaceId: String, scriptType: String) {
         self.workspaceId = workspaceId
@@ -56,7 +70,7 @@ final class ScriptLogStreamer {
 
         parser.reset()
         serverError = nil
-        publish()
+        isReplaying = true
 
         guard let url = makeURL() else { return }
 
@@ -78,7 +92,9 @@ final class ScriptLogStreamer {
                 switch message {
                 case .data(let data):
                     parser.feed(data)
-                    schedulePublish()
+                    if !isReplaying {
+                        schedulePublish()
+                    }
                 case .string(let string):
                     handleControl(string)
                 @unknown default:
@@ -95,9 +111,10 @@ final class ScriptLogStreamer {
 
     private func handleControl(_ string: String) {
         guard let control = ScriptStreamControl.parse(string) else { return }
+        isReplaying = false
         switch control {
         case .ready:
-            return
+            break
         case .exit:
             streamEnded = true
         case .error(let message):

@@ -58,7 +58,7 @@ struct WorkspaceConversationsView: View {
             )
         }
         .navigationDestination(for: ScriptLogDestination.self) { destination in
-            ScriptLogView(destination: destination, navigationPath: $navigationPath)
+            ScriptLogView(destination: destination, store: store, navigationPath: $navigationPath)
         }
         .navigationDestination(for: WorkspaceDiffDestination.self) { destination in
             ChangedFilesView(workspace: destination.workspace, scope: destination.scope, navigationPath: $navigationPath)

@@ -11,12 +11,13 @@ struct ScriptLogDestination: Hashable {
 
 struct ScriptLogView: View {
     let destination: ScriptLogDestination
+    let store: ConversationStore
     @Binding var navigationPath: NavigationPath
 
     @Environment(ProjectStore.self) private var projectStore
     @Environment(\.colorScheme) private var colorScheme
 
-    @State private var streamer = ScriptLogStreamer()
+    @State private var streamer: ScriptLogStreamer
     @State private var isNearBottom = true
     @State private var isInteracting = false
     @State private var runStartedAt: Date?
@@ -25,6 +26,13 @@ struct ScriptLogView: View {
     @State private var isBusy = false
 
     private let api = APIClient()
+
+    init(destination: ScriptLogDestination, store: ConversationStore, navigationPath: Binding<NavigationPath>) {
+        self.destination = destination
+        self.store = store
+        _navigationPath = navigationPath
+        _streamer = State(initialValue: ScriptLogStreamer(snapshot: store.scriptLogs[destination.scriptId] ?? ScriptLogSnapshot()))
+    }
 
     private var workspace: Workspace { destination.workspace }
     private var scriptId: String { destination.scriptId }
@@ -92,6 +100,7 @@ struct ScriptLogView: View {
             streamer.start(workspaceId: workspace.id, scriptType: scriptId)
         }
         .onDisappear {
+            store.scriptLogs[scriptId] = streamer.snapshot
             streamer.stop()
         }
     }
