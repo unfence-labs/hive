@@ -581,22 +581,22 @@ private struct ScriptsToggleLabel: View {
             if let attention {
                 Text(attention.text)
                     .foregroundStyle(attention.color)
-                    .transition(.opacity)
             }
-            // Both labels are laid out and the visible one is drawn over them,
-            // so swapping never changes the width and the label stays put.
+            // Both labels always exist and only their opacity flips, so no
+            // frame ever resizes and the label cannot slide.
             ZStack(alignment: .trailing) {
-                Text(showAllLabel).hidden()
-                Text("Show less").hidden()
-                Text(isExpanded ? "Show less" : showAllLabel)
-                    .contentTransition(.identity)
+                Text(showAllLabel).opacity(isExpanded ? 0 : 1)
+                Text("Show less").opacity(isExpanded ? 1 : 0)
             }
             .foregroundStyle(WhisperColor.textMuted)
             Image(systemName: "chevron.down")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(WhisperColor.textMuted)
                 .rotationEffect(.degrees(isExpanded ? -180 : 0))
+                .animation(.snappy(duration: 0.28), value: isExpanded)
         }
+        // The text swaps instantly; only the chevron (re-enabled above) turns.
+        .transaction { $0.animation = nil }
         .font(.caption.monospacedDigit().weight(.medium))
         .lineLimit(1)
         // A 44pt-tall hit area without growing the header line.
