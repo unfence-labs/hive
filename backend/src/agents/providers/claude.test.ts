@@ -39,8 +39,8 @@ describe("ClaudeProvider", () => {
   it("includes fable, opus, sonnet, and haiku", () => {
     const ids = provider.models.map((m) => m.id);
     expect(ids).toContain("fable-5-2");
-    expect(ids).toContain("opus-5-5");
-    expect(ids).toContain("sonnet-5-5");
+    expect(ids).toContain("opus-5-6");
+    expect(ids).toContain("sonnet-5-6");
     expect(ids).toContain("haiku-5-5");
   });
 
@@ -112,16 +112,16 @@ describe("ClaudeProvider", () => {
   });
 
   it("adds --model with cli value when model is specified", () => {
-    const args = provider.buildArgs("Hello", { model: "sonnet-5-5" }, baseSession());
+    const args = provider.buildArgs("Hello", { model: "sonnet-5-6" }, baseSession());
     expect(args).toContain("--model");
-    expect(args).toContain("claude-sonnet-5-5");
+    expect(args).toContain("claude-sonnet-5-6");
   });
 
-  it("maps persisted Sonnet selections to Sonnet 5.5", () => {
-    for (const model of ["sonnet-5", "sonnet-4-6"]) {
+  it("maps persisted Sonnet selections to Sonnet 5.6", () => {
+    for (const model of ["sonnet-5-5", "sonnet-5", "sonnet-4-6"]) {
       const args = provider.buildArgs("Hello", { model }, baseSession());
       expect(args).toContain("--model");
-      expect(args).toContain("claude-sonnet-5-5");
+      expect(args).toContain("claude-sonnet-5-6");
     }
   });
 
@@ -131,11 +131,11 @@ describe("ClaudeProvider", () => {
     expect(args).toContain("claude-haiku-5-5");
   });
 
-  it("maps persisted Opus selections to Opus 5.5", () => {
-    for (const model of ["opus-5", "opus-4-8", "opus-4-7"]) {
+  it("maps persisted Opus selections to Opus 5.6", () => {
+    for (const model of ["opus-5-5", "opus-5", "opus-4-8", "opus-4-7"]) {
       const args = provider.buildArgs("Hello", { model }, baseSession());
       expect(args).toContain("--model");
-      expect(args).toContain("claude-opus-5-5");
+      expect(args).toContain("claude-opus-5-6");
     }
   });
 
@@ -296,33 +296,27 @@ describe("ClaudeProvider", () => {
     expect(JSON.parse(args[idx + 1])).toEqual({ outputStyle: "Explanatory" });
   });
 
-  it("marks Opus and Fable as supporting fast mode and the others as not", () => {
+  it("marks only Fable as supporting fast mode", () => {
     const fable = provider.models.find((m) => m.id === "fable-5-2");
-    const opus = provider.models.find((m) => m.id === "opus-5-5");
-    const sonnet = provider.models.find((m) => m.id === "sonnet-5-5");
+    const opus = provider.models.find((m) => m.id === "opus-5-6");
+    const sonnet = provider.models.find((m) => m.id === "sonnet-5-6");
     const haiku = provider.models.find((m) => m.id === "haiku-5-5");
-    expect(opus?.supportsFastMode).toBe(true);
     expect(fable?.supportsFastMode).toBe(true);
+    expect(opus?.supportsFastMode).toBeFalsy();
     expect(sonnet?.supportsFastMode).toBeFalsy();
     expect(haiku?.supportsFastMode).toBeFalsy();
   });
 
-  it("adds --settings {fastMode:true} when fastMode is on and the model is Opus", () => {
-    const args = provider.buildArgs("Hello", { model: "opus-5-5", fastMode: true }, baseSession());
+  it("adds --settings {fastMode:true} when fastMode is on and the model is Fable", () => {
+    const args = provider.buildArgs("Hello", { model: "fable-5-2", fastMode: true }, baseSession());
     const idx = args.indexOf("--settings");
     expect(idx).toBeGreaterThan(-1);
     expect(JSON.parse(args[idx + 1])).toEqual({ fastMode: true });
   });
 
-  it("applies fast mode to aliased Opus 4.8 and 4.7 selections", () => {
-    for (const model of ["opus-4-8", "opus-4-7"]) {
-      const args = provider.buildArgs("Hello", { model, fastMode: true }, baseSession());
-      expect(args).toContain("--settings");
-    }
-  });
-
   it("keeps a single style-only settings override when the model does not support fast mode", () => {
-    for (const model of ["sonnet-5-5", "haiku-5-5"]) {
+    // Opus 5.5 is aliased to Opus 5.6, which has no fast mode on the first-party API.
+    for (const model of ["opus-5-6", "opus-5-5", "sonnet-5-6", "haiku-5-5"]) {
       const args = provider.buildArgs(
         "Hello",
         { model, fastMode: true, outputStyle: "default" },
@@ -336,7 +330,7 @@ describe("ClaudeProvider", () => {
   it("keeps a single style-only settings override when fastMode is off", () => {
     const args = provider.buildArgs(
       "Hello",
-      { model: "opus-5-5", outputStyle: "default" },
+      { model: "opus-5-6", outputStyle: "default" },
       baseSession(),
     );
     expect(args.filter((arg) => arg === "--settings")).toHaveLength(1);

@@ -68,9 +68,9 @@ Through an encrypted private network, your Hive server is easily accessible from
 
 | Provider | Runtime | Models |
 |---|---|---|
-| Anthropic | Claude Code | Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5 |
+| Anthropic | Claude Code | Fable 5.2, Opus 5.6, Sonnet 5.6, Haiku 5.5 |
 | OpenAI | Codex | GPT-6.3 Astra, GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna |
-| Moonshot | Claude Code | K3.1 Pro, K3.1 Pro 1M, K3.1 Pro Highspeed, K2.8 Preview, K2.7 Coding Highspeed |
+| Moonshot | Claude Code | K3.1 Pro, K3.1 Pro 1M, K3.1 Pro Highspeed, K3.2 Flash, K2.8 Preview, K2.7 Coding Highspeed |
 
 ## Getting Started
 
