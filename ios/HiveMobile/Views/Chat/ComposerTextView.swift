@@ -37,24 +37,24 @@ struct ComposerTextView: UIViewRepresentable {
         context.coordinator.text = $text
         view.onPasteImages = onPasteImages
         view.tintColor = UIColor(tint)
-        // Never overwrite text mid-composition (dictation, CJK input).
-        if view.text != text, view.markedTextRange == nil {
-            view.text = text
-        }
+        // The delegate keeps `text` in sync while typing, so a difference here
+        // is an external change: send cleared it or autocomplete replaced it.
+        guard view.text != text else { return }
+        // Finish any composition (dictation, CJK input) first, or committing
+        // it later would bring the replaced text back into the binding.
+        view.unmarkText()
+        view.text = text
+        view.scrollRangeToVisible(view.selectedRange)
     }
 
     /// Grows with the text up to `maxLines` (and never past the proposed
     /// height), then the text view scrolls inside. Pure measurement: SwiftUI
     /// also calls this for probes (e.g. infinite width).
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: ImagePastingTextView, context: Context) -> CGSize? {
-        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
-        let lineHeight = uiView.font?.lineHeight ?? 22
+        guard let width = proposal.width, width.isFinite, width > 0, let font = uiView.font else { return nil }
         let contentHeight = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        var height = min(contentHeight, ceil(lineHeight * CGFloat(maxLines)))
-        if let proposedHeight = proposal.height, proposedHeight.isFinite {
-            height = min(height, proposedHeight)
-        }
-        return CGSize(width: width, height: max(height, lineHeight))
+        let height = min(contentHeight, ceil(font.lineHeight * CGFloat(maxLines)), proposal.height ?? .infinity)
+        return CGSize(width: width, height: max(height, ceil(font.lineHeight)))
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
