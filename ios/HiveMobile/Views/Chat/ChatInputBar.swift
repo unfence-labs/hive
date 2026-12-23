@@ -297,9 +297,15 @@ struct ChatInputBar: View {
             }
             .accessibilityLabel("Attach image")
 
-            TextField("Message", text: $draft, axis: .vertical)
-                .lineLimit(1...10)
-                .textFieldStyle(.plain)
+            ComposerTextView(text: $draft, maxLines: 10, tint: hiveAccent, onPasteImages: attachPastedImages)
+                .overlay(alignment: .topLeading) {
+                    if draft.isEmpty {
+                        Text("Message")
+                            .foregroundStyle(Color(uiColor: .placeholderText))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
 
             Button {
@@ -382,10 +388,7 @@ struct ChatInputBar: View {
                     if case .success(let data) = result, let data,
                        let uiImage = UIImage(data: data),
                        let attachment = ImageAttachment.makeFromDraftImage(uiImage) {
-                        let isDuplicate = attachedImages.contains {
-                            $0.id != pending.id && $0.attachment?.dataUrl == attachment.dataUrl
-                        }
-                        if isDuplicate {
+                        if isAttached(attachment, excluding: pending.id) {
                             animateAttachment {
                                 attachedImages.removeAll { $0.id == pending.id }
                             }
@@ -402,6 +405,32 @@ struct ChatInputBar: View {
                 }
             }
         }
+    }
+
+    /// A pasted image is already in memory, so it is attached at once without
+    /// the picker's pending chip.
+    private func attachPastedImages(_ images: [UIImage]) {
+        showAttachmentError = false
+        var attachedAny = false
+        for image in images {
+            guard let attachment = ImageAttachment.makeFromDraftImage(image) else {
+                animateAttachment { showAttachmentError = true }
+                continue
+            }
+            guard !isAttached(attachment, excluding: nil) else { continue }
+            animateAttachment {
+                attachedImages.append(AttachedImage(attachment: attachment))
+            }
+            attachedAny = true
+        }
+        if attachedAny {
+            Haptics.impact(.light)
+            onDraftAttachmentsChange(attachedImages.compactMap(\.attachment))
+        }
+    }
+
+    private func isAttached(_ attachment: ImageAttachment, excluding id: UUID?) -> Bool {
+        attachedImages.contains { $0.id != id && $0.attachment?.dataUrl == attachment.dataUrl }
     }
 
     private func restoreAttachedImages(from attachments: [ImageAttachment]) {

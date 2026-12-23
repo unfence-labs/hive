@@ -2,6 +2,8 @@ import SwiftUI
 
 private enum DashboardMetrics {
     static let gitRowMinHeight: CGFloat = 36
+    /// Scripts shown while the scripts block is collapsed: two full rows.
+    static let collapsedScriptCount = 4
 }
 
 enum ScriptDashboardActionKind {
@@ -80,9 +82,12 @@ struct WorkspaceDashboardPanel: View {
     /// Script count last seen for this workspace's project, so the loading
     /// placeholder already takes the final height.
     var expectedScriptCount: Int? = nil
+    @Binding var showsAllScripts: Bool
     let onScriptAction: (ScriptDashboardAction) -> Void
     var onScriptOpen: ((ScriptLogDestination) -> Void)? = nil
     var onDiffTap: ((String) -> Void)? = nil
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var branchName: String {
         branchInfo?.name ?? workspace.branch
@@ -121,18 +126,23 @@ struct WorkspaceDashboardPanel: View {
         )
     }
 
+    private var isCollapsible: Bool {
+        scriptSummaries.count > DashboardMetrics.collapsedScriptCount
+    }
+
     private var visibleScripts: [ScriptDashboardSummary] {
-        Array(scriptSummaries.prefix(3))
+        showsAllScripts ? scriptSummaries : Array(scriptSummaries.prefix(DashboardMetrics.collapsedScriptCount))
     }
 
-    private var hiddenScriptCount: Int {
-        max(0, scriptSummaries.count - visibleScripts.count)
+    private var hiddenScripts: [ScriptDashboardSummary] {
+        Array(scriptSummaries.dropFirst(visibleScripts.count))
     }
 
-    /// Up to three scripts plus a "+N more" token, and at least one token so a
-    /// project without scripts reserves the empty line's height.
+    /// The loaded block's tile count, and at least one token so a project
+    /// without scripts reserves the empty line's height.
     private var placeholderTokenCount: Int {
-        min(max(expectedScriptCount ?? 2, 1), 4)
+        let count = max(expectedScriptCount ?? 2, 1)
+        return showsAllScripts ? count : min(count, DashboardMetrics.collapsedScriptCount)
     }
 
     static func scriptCount(in response: WorkspaceScriptsResponse) -> Int {
@@ -221,7 +231,18 @@ struct WorkspaceDashboardPanel: View {
 
     private var scriptsBlock: some View {
         VStack(alignment: .leading, spacing: HiveSpacing.sm) {
-            DashboardSectionTitle(title: "Scripts")
+            // The toggle lives in the header so it never moves: expanding only
+            // adds rows below the visible tiles.
+            HStack(alignment: .firstTextBaseline) {
+                DashboardSectionTitle(title: "Scripts")
+                Spacer(minLength: HiveSpacing.sm)
+                if scriptsResponse != nil, isCollapsible {
+                    Button(action: toggleScripts) {
+                        ScriptsToggleLabel(isExpanded: showsAllScripts, total: scriptSummaries.count, hidden: hiddenScripts)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
 
             if scriptsLoadFailed {
                 DashboardEmptyLine(text: "Script status unavailable", color: WhisperColor.warningForeground)
@@ -252,15 +273,23 @@ struct WorkspaceDashboardPanel: View {
                         }
                         .accessibilityLabel("Open \(script.name) log")
                         .accessibilityHint(script.action.title)
-                    }
-
-                    if hiddenScriptCount > 0 {
-                        DashboardMoreToken(count: hiddenScriptCount)
+                        .transition(.opacity)
                     }
                 }
             }
         }
         .animation(.easeOut(duration: 0.2), value: scriptsResponse == nil)
+    }
+
+    private func toggleScripts() {
+        Haptics.selection()
+        if reduceMotion {
+            showsAllScripts.toggle()
+        } else {
+            withAnimation(.snappy(duration: 0.28)) {
+                showsAllScripts.toggle()
+            }
+        }
     }
 
     private func scriptsGrid<Content: View>(@ViewBuilder content: () -> Content) -> some View {
@@ -529,14 +558,45 @@ private struct ScriptStatusDot: View {
     }
 }
 
-private struct DashboardMoreToken: View {
-    let count: Int
+/// "Show all 6" with a chevron that flips to "Show less". While collapsed it
+/// flags hidden scripts that failed or are running, so they never go unnoticed.
+private struct ScriptsToggleLabel: View {
+    let isExpanded: Bool
+    let total: Int
+    let hidden: [ScriptDashboardSummary]
+
+    private var attention: (text: String, color: Color)? {
+        guard !isExpanded else { return nil }
+        let failed = hidden.filter { $0.status.state == .error }.count
+        if failed > 0 { return ("\(failed) fail", .red) }
+        let running = hidden.filter { $0.status.state == .running }.count
+        if running > 0 { return ("\(running) run", Color.accentColor) }
+        return nil
+    }
 
     var body: some View {
-        Text("+\(count) more")
-            .foregroundStyle(WhisperColor.textMuted)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .scriptTileChrome()
+        HStack(spacing: 6) {
+            if let attention {
+                Text(attention.text)
+                    .foregroundStyle(attention.color)
+                    .transition(.opacity)
+            }
+            Text(isExpanded ? "Show less" : "Show all \(total)")
+                .foregroundStyle(WhisperColor.textMuted)
+                .contentTransition(.identity)
+            Image(systemName: "chevron.down")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(WhisperColor.textMuted)
+                .rotationEffect(.degrees(isExpanded ? -180 : 0))
+        }
+        .font(.caption.monospacedDigit().weight(.medium))
+        .lineLimit(1)
+        // A 44pt-tall hit area without growing the header line.
+        .padding(.vertical, 12)
+        .padding(.leading, HiveSpacing.md)
+        .contentShape(Rectangle())
+        .padding(.vertical, -12)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -785,16 +845,17 @@ private struct PullRequestDashboardSummary {
         ),
         scriptsResponse: WorkspaceScriptsResponse(
             config: HiveConfig(
-                scripts: HiveConfigScripts(setup: "npm install", run: ["dev": "npm run dev", "test": "npm test", "lint": "npm run lint"]),
+                scripts: HiveConfigScripts(setup: "npm install", run: ["dev": "npm run dev", "test": "npm test", "lint": "npm run lint", "worker": "npm run worker", "build": "npm run build"]),
                 port: nil
             ),
-            status: ["dev": ScriptStatusInfo(state: .running), "setup": ScriptStatusInfo(state: .done)]
+            status: ["dev": ScriptStatusInfo(state: .running), "setup": ScriptStatusInfo(state: .done), "worker": ScriptStatusInfo(state: .error, exitCode: 1)]
         ),
         liveScriptStatus: [:],
         prStatus: PrStatusResponse(pr: nil, error: nil),
         isStreaming: true,
         hasUnread: false,
         scriptsLoadFailed: false,
+        showsAllScripts: .constant(false),
         onScriptAction: { _ in },
         onScriptOpen: { _ in }
     )
