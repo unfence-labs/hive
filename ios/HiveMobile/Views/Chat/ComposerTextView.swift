@@ -24,6 +24,7 @@ struct ComposerTextView: UIViewRepresentable {
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
         view.isScrollEnabled = false
+        view.clipsToBounds = true
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.text = text
         return view
@@ -39,16 +40,19 @@ struct ComposerTextView: UIViewRepresentable {
         }
     }
 
+    /// Grows with the text up to `maxLines` (and never past the proposed
+    /// height), then the text view scrolls inside. Pure measurement: SwiftUI
+    /// also calls this for probes (e.g. infinite width), so it must not touch
+    /// the view; scrolling is decided from the real bounds in `layoutSubviews`.
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: ImagePastingTextView, context: Context) -> CGSize? {
-        guard let width = proposal.width, width > 0 else { return nil }
+        guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+        let lineHeight = uiView.font?.lineHeight ?? 22
         let contentHeight = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
-        let maxHeight = ceil((uiView.font?.lineHeight ?? 22) * CGFloat(maxLines))
-        // Grow with the text up to `maxLines`, then scroll inside.
-        let scrolls = contentHeight > maxHeight
-        if uiView.isScrollEnabled != scrolls {
-            uiView.isScrollEnabled = scrolls
+        var height = min(contentHeight, ceil(lineHeight * CGFloat(maxLines)))
+        if let proposedHeight = proposal.height, proposedHeight.isFinite {
+            height = min(height, proposedHeight)
         }
-        return CGSize(width: width, height: min(contentHeight, maxHeight))
+        return CGSize(width: width, height: max(height, lineHeight))
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
@@ -67,6 +71,20 @@ struct ComposerTextView: UIViewRepresentable {
 
 final class ImagePastingTextView: UITextView {
     var onPasteImages: (([UIImage]) -> Void)?
+
+    /// Scroll only when the text is taller than the frame SwiftUI assigned.
+    /// With scrolling off, a text view lays out all its text and overflows.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0 else { return }
+        let contentHeight = sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
+        let overflows = contentHeight > bounds.height + 1
+        guard isScrollEnabled != overflows else { return }
+        isScrollEnabled = overflows
+        if overflows {
+            scrollRangeToVisible(selectedRange)
+        }
+    }
 
     /// A copied screenshot holds an image and no text. Anything with text keeps
     /// the normal paste. Checking types does not trigger the paste prompt.
