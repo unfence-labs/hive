@@ -23,7 +23,11 @@ struct ComposerTextView: UIViewRepresentable {
         view.backgroundColor = .clear
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
-        view.isScrollEnabled = false
+        // Scrolling always stays on: SwiftUI sizes the view (see
+        // `sizeThatFits`), and past the height cap the text view scrolls and
+        // keeps the caret visible by itself, like any UIKit text view.
+        view.isScrollEnabled = true
+        view.contentInsetAdjustmentBehavior = .never
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.text = text
         return view
@@ -41,8 +45,7 @@ struct ComposerTextView: UIViewRepresentable {
 
     /// Grows with the text up to `maxLines` (and never past the proposed
     /// height), then the text view scrolls inside. Pure measurement: SwiftUI
-    /// also calls this for probes (e.g. infinite width), so it must not touch
-    /// the view; scrolling is decided from the real bounds in `layoutSubviews`.
+    /// also calls this for probes (e.g. infinite width).
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: ImagePastingTextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
         let lineHeight = uiView.font?.lineHeight ?? 22
@@ -71,19 +74,14 @@ struct ComposerTextView: UIViewRepresentable {
 final class ImagePastingTextView: UITextView {
     var onPasteImages: (([UIImage]) -> Void)?
 
-    /// Scroll only when the text is taller than the frame SwiftUI assigned:
-    /// with scrolling off, a text view draws all its text past its frame.
-    /// `contentSize` is already kept up to date by UIKit, so this costs a
-    /// comparison even though it runs on every scroll frame. The 1pt slack
-    /// absorbs rounding between the measured and the assigned height.
+    /// While the field grows, a new line first scrolls the text up by a line
+    /// (the caret is briefly below the old frame), then the frame grows in the
+    /// same layout pass. Once everything fits, pin the text back to the top so
+    /// no line stays hidden. A comparison per pass, no measuring.
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard bounds.width > 0 else { return }
-        let overflows = contentSize.height > bounds.height + 1
-        guard isScrollEnabled != overflows else { return }
-        isScrollEnabled = overflows
-        if overflows {
-            scrollRangeToVisible(selectedRange)
+        if contentSize.height <= bounds.height, contentOffset != .zero {
+            contentOffset = .zero
         }
     }
 
