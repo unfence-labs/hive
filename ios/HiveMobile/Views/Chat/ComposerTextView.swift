@@ -24,7 +24,6 @@ struct ComposerTextView: UIViewRepresentable {
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
         view.isScrollEnabled = false
-        view.clipsToBounds = true
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.text = text
         return view
@@ -72,13 +71,15 @@ struct ComposerTextView: UIViewRepresentable {
 final class ImagePastingTextView: UITextView {
     var onPasteImages: (([UIImage]) -> Void)?
 
-    /// Scroll only when the text is taller than the frame SwiftUI assigned.
-    /// With scrolling off, a text view lays out all its text and overflows.
+    /// Scroll only when the text is taller than the frame SwiftUI assigned:
+    /// with scrolling off, a text view draws all its text past its frame.
+    /// `contentSize` is already kept up to date by UIKit, so this costs a
+    /// comparison even though it runs on every scroll frame. The 1pt slack
+    /// absorbs rounding between the measured and the assigned height.
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 0 else { return }
-        let contentHeight = sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
-        let overflows = contentHeight > bounds.height + 1
+        let overflows = contentSize.height > bounds.height + 1
         guard isScrollEnabled != overflows else { return }
         isScrollEnabled = overflows
         if overflows {
