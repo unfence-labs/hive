@@ -446,6 +446,7 @@ describe("kimi in catalog", () => {
       "kimi:k3.1-pro",
       "kimi:k3.1-pro-1m",
       "kimi:k3.1-pro-highspeed",
+      "kimi:k3.2-flash",
       "kimi:kimi-for-coding",
       "kimi:kimi-for-coding-highspeed",
     ]);
@@ -475,6 +476,11 @@ describe("kimi in catalog", () => {
     expect(byId.get("kimi:k3.1-pro-1m")?.capabilities.thinkingLevels).toEqual(["low", "high", "max"]);
     expect(byId.get("kimi:k3.1-pro-highspeed")).toMatchObject({
       label: "K3.1 Pro Highspeed",
+      contextWindow: 1_048_576,
+      capabilities: { thinkingLevels: ["low", "high", "max"] },
+    });
+    expect(byId.get("kimi:k3.2-flash")).toMatchObject({
+      label: "K3.2 Flash",
       contextWindow: 1_048_576,
       capabilities: { thinkingLevels: ["low", "high", "max"] },
     });
@@ -524,9 +530,9 @@ describe("contextWindow in catalog", () => {
 
     const fable = claudeModels.find((m) => m.id === "claude:fable-5-2");
     expect(fable?.contextWindow).toBe(1_000_000);
-    const opus = claudeModels.find((m) => m.id === "claude:opus-5-5");
+    const opus = claudeModels.find((m) => m.id === "claude:opus-5-6");
     expect(opus?.contextWindow).toBe(1_000_000);
-    const sonnet = claudeModels.find((m) => m.id === "claude:sonnet-5-5");
+    const sonnet = claudeModels.find((m) => m.id === "claude:sonnet-5-6");
     expect(sonnet?.contextWindow).toBe(1_000_000);
     const haiku = claudeModels.find((m) => m.id === "claude:haiku-5-5");
     expect(haiku?.contextWindow).toBe(1_000_000);

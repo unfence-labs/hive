@@ -4569,10 +4569,10 @@ describe("ConversationSession", () => {
   it("defaults to claude provider when model has no prefix", () => {
     const session = createSession({ sessionId: "lock-default" });
 
-    session.sendMessage("Hello", { model: "opus-4-7", thinkingLevel: "low", fastMode: true });
+    session.sendMessage("Hello", { model: "fable-5-1", thinkingLevel: "low", fastMode: true });
     expect(session.metadata.lockedProvider).toBe("claude");
     expect(session.metadata.lastRunOptions).toEqual({
-      model: "claude:opus-5-5",
+      model: "claude:fable-5-2",
       planMode: false,
       thinkingLevel: "low",
       fastMode: true,
@@ -4583,7 +4583,7 @@ describe("ConversationSession", () => {
   it("defaults, persists, and locks Claude output style for the conversation", () => {
     const session = createSession({ sessionId: "lock-output-style" });
 
-    session.sendMessage("First", { model: "claude:opus-5-5", outputStyle: "explanatory" });
+    session.sendMessage("First", { model: "claude:opus-5-6", outputStyle: "explanatory" });
     expect(session.metadata.lastRunOptions?.outputStyle).toBe("explanatory");
 
     mockProc._stdout.push(assistantLine("OK"));
@@ -4600,12 +4600,12 @@ describe("ConversationSession", () => {
   it("rejects changing Claude output style after the first user message", () => {
     const session = createSession({ sessionId: "reject-output-style-change" });
 
-    session.sendMessage("First", { model: "claude:opus-5-5", outputStyle: "learning" });
+    session.sendMessage("First", { model: "claude:opus-5-6", outputStyle: "learning" });
     mockProc._stdout.push(resultLine());
     mockProc._emitClose(0);
 
     expect(() => session.sendMessage("Second", {
-      model: "claude:opus-5-5",
+      model: "claude:opus-5-6",
       outputStyle: "concise",
     })).toThrow('Output style mismatch: session locked to "learning"');
   });
@@ -4760,7 +4760,7 @@ describe("ConversationSession", () => {
     const meta = JSON.parse(raw);
     expect(meta.lockedProvider).toBe("claude");
     expect(meta.lastRunOptions).toEqual({
-      model: "claude:opus-5-5",
+      model: "claude:opus-5-6",
       planMode: false,
       thinkingLevel: "high",
       fastMode: false,

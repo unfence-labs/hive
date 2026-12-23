@@ -44,6 +44,7 @@ describe("KimiProvider", () => {
       ["k3.1-pro", "K3.1 Pro"],
       ["k3.1-pro-1m", "K3.1 Pro 1M"],
       ["k3.1-pro-highspeed", "K3.1 Pro Highspeed"],
+      ["k3.2-flash", "K3.2 Flash"],
       ["kimi-for-coding", "K2.8 Preview"],
       ["kimi-for-coding-highspeed", "K2.7 Coding Highspeed"],
     ]);
@@ -64,6 +65,8 @@ describe("KimiProvider", () => {
     expect(byId.get("k3.1-pro-1m")?.contextWindow).toBe(1_048_576);
     expect(byId.get("k3.1-pro-highspeed")?.cliValue).toBe("k3.1-pro-highspeed[1m]");
     expect(byId.get("k3.1-pro-highspeed")?.contextWindow).toBe(1_048_576);
+    expect(byId.get("k3.2-flash")?.cliValue).toBe("k3.2-flash[1m]");
+    expect(byId.get("k3.2-flash")?.contextWindow).toBe(1_048_576);
     expect(byId.get("kimi-for-coding")?.cliValue).toBe("kimi-for-coding");
     expect(byId.get("kimi-for-coding")?.contextWindow).toBe(262_144);
     expect(byId.get("kimi-for-coding-highspeed")?.cliValue).toBe("kimi-for-coding-highspeed");
@@ -193,6 +196,7 @@ describe("KimiProvider", () => {
       ["k3.1-pro", "k3.1-pro"],
       ["k3.1-pro-1m", "k3.1-pro[1m]"],
       ["k3.1-pro-highspeed", "k3.1-pro-highspeed[1m]"],
+      ["k3.2-flash", "k3.2-flash[1m]"],
       ["kimi-for-coding", "kimi-for-coding"],
       ["kimi-for-coding-highspeed", "kimi-for-coding-highspeed"],
     ] as const) {

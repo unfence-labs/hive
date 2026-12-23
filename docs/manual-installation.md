@@ -12,7 +12,7 @@ The backend runs a startup preflight and exits if a required dependency is missi
 
 - **Node.js** 24 LTS
 - **Git** 2.17 or newer
-- **Claude CLI** (`claude`) stable version 2.1.321 or newer, installed and authenticated
+- **Claude CLI** (`claude`) stable version 2.1.354 or newer, installed and authenticated
 - **GitHub CLI** (`gh`), installed and authenticated for GitHub-backed flows
 - **PM2** for the documented production process
 - **Codex CLI** (`codex`) stable version 0.177.3 or newer, optional and required only for its provider features.
