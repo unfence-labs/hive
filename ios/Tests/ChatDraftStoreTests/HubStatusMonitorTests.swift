@@ -429,6 +429,32 @@ struct HubStatusMonitorTests {
     }
 
     @Test
+    func firstActivationConnectsBeforeWorkspacesAreKnown() {
+        let (monitor, _, connection) = makeMonitor()
+
+        monitor.appDidBecomeActive()
+        #expect(connection.connectCount == 1)
+        #expect(connection.probeLivenessCount == 0)
+
+        monitor.sync(workspaceIds: ["ws-1", BRAIN_WORKSPACE_ID])
+        #expect(connection.connectCount == 1)
+        #expect(connection.syncCalls.last?.payload.workspaceIds == [BRAIN_WORKSPACE_ID, "ws-1"])
+    }
+
+    @Test
+    func laterActivationProbesAndKeepsSubscriptions() {
+        let (monitor, _, connection) = makeMonitor()
+        monitor.sync(workspaceIds: ["ws-1", BRAIN_WORKSPACE_ID])
+
+        monitor.appDidBecomeInactive()
+        monitor.appDidBecomeActive()
+
+        #expect(connection.connectCount == 1)
+        #expect(connection.probeLivenessCount == 1)
+        #expect(connection.syncCalls.isEmpty)
+    }
+
+    @Test
     func disconnectedChatRetriesMarkReadAfterReconnect() async {
         let (monitor, _, connection) = makeMonitor()
         monitor.sync(workspaceIds: ["ws-1"])
