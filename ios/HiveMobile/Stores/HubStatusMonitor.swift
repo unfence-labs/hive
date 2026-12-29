@@ -517,7 +517,13 @@ final class HubStatusMonitor {
     func appDidBecomeActive() {
         isAppActive = true
         requestMarkReadIfNeeded()
-        forceRefresh()
+        if hubConnection == nil {
+            // Launch: connect alongside the first project fetch instead of after
+            // it. The Brain is always subscribed; the workspaces join once loaded.
+            sync(workspaceIds: [BRAIN_WORKSPACE_ID])
+        } else {
+            forceRefresh()
+        }
     }
 
     func appDidBecomeInactive() {

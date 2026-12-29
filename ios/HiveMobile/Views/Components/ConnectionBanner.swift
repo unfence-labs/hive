@@ -31,16 +31,20 @@ struct ConnectionBanner: View {
         .task(id: [isConnected, monitor.isAppActive]) {
             showDisconnected = false
             guard !isConnected, monitor.isAppActive else { return }
-            try? await Task.sleep(for: Self.gracePeriod)
+            try? await Task.sleep(for: gracePeriod)
             if !Task.isCancelled {
                 showDisconnected = true
             }
         }
     }
 
-    /// Covers a normal reconnect on resume (VPN wake-up plus handshake), so
-    /// the banner only reports a connection that really could not be made.
-    private static let gracePeriod: Duration = .seconds(4)
+    /// Covers a normal connection (VPN wake-up plus handshake), so the banner
+    /// only reports one that really could not be made. The first connection
+    /// after launch gets longer: the VPN may be cold, and the Hub already shows
+    /// its own loading and unreachable states.
+    private var gracePeriod: Duration {
+        monitor.connectionGeneration == 0 ? .seconds(10) : .seconds(4)
+    }
 
     private var isConnected: Bool { monitor.connectionState == .connected }
 
